@@ -10,6 +10,7 @@
   const FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
   const MAX_EXPERIENCES = 8;
   const MAX_LANGUAGES = 6;
+  const MAX_LINKS = 5;
 
   // الحقل ← رقم الخطوة (لعرض أخطاء الخادم في مكانها)
   const FIELD_STEP = {
@@ -18,7 +19,7 @@
     educationLevel: 2, gradYear: 2,
     experiences: 3,
     position: 4, availableFrom: 4, shift: 4, transport: 4,
-    attachments: 5,
+    attachments: 5, links: 5,
     consent: 6,
   };
 
@@ -30,6 +31,7 @@
   const LAST = steps.length - 1;
   const expList = $('#experienceList');
   const langList = $('#languageList');
+  const linkList = $('#linkList');
 
   const state = {
     step: 0,
@@ -48,6 +50,19 @@
   const fmtSize = b => b < 1024 * 1024 ? arNum(Math.max(1, Math.round(b / 1024))) + ' ك.ب' : arNum((b / 1048576).toFixed(1)) + ' م.ب';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const val = name => String((form.elements[name] && form.elements[name].value) || '').trim();
+
+  // يكمل الرابط بـ https:// إذا كُتب بدونها، ويرجع '' إذا لم يكن رابطاً صالحاً
+  const normalizeUrl = raw => {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+    try {
+      const u = new URL(s);
+      return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : '';
+    } catch (e) {
+      return '';
+    }
+  };
 
   function fileType(file) {
     if (FILE_TYPES.includes(file.type)) return file.type;
@@ -209,6 +224,14 @@
       if (!val('transport')) add('transport', 'اختر نعم أو لا.');
     }
 
+    if (i === 5) {
+      $$('.link-row', linkList).forEach(row => {
+        const input = $('[data-k="url"]', row);
+        if (input.value.trim() && !normalizeUrl(input.value)) e.push({ field: null, el: input });
+      });
+      if (e.length) add('links', 'تأكد من الروابط المظللة، مثال: https://www.linkedin.com/in/name');
+    }
+
     if (i === 6 && !$('#consent').checked) add('consent', 'يلزم الموافقة لإرسال الطلب.');
 
     return e;
@@ -271,6 +294,7 @@
     }
     const item = t.closest('.repeat-item');
     if (item) $('[data-item-error]', item).textContent = '';
+    if (t.closest('.link-row')) $('[data-error-for="links"]').textContent = '';
   }
 
   /* ---------- حقول رقمية ---------- */
@@ -406,6 +430,27 @@
 
   $('#about').addEventListener('input', ev => { $('#aboutCount').textContent = ev.target.value.length; });
 
+  /* ---------- أعمالي (روابط) ---------- */
+
+  function addLink(value = '', focus = false) {
+    if ($$('.link-row', linkList).length >= MAX_LINKS) return;
+    const node = $('#linkTpl').content.firstElementChild.cloneNode(true);
+    const input = $('[data-k="url"]', node);
+    input.value = value;
+    input.addEventListener('blur', () => {
+      const n = normalizeUrl(input.value);
+      if (n && input.value.trim() !== n) input.value = n;
+    });
+    $('[data-remove]', node).addEventListener('click', () => {
+      node.remove();
+      $('#addLink').disabled = false;
+    });
+    linkList.appendChild(node);
+    $('#addLink').disabled = $$('.link-row', linkList).length >= MAX_LINKS;
+    if (focus) input.focus();
+  }
+  $('#addLink').addEventListener('click', () => addLink('', true));
+
   /* ---------- المرفقات ---------- */
 
   function renderFiles() {
@@ -482,6 +527,7 @@
         level: $('[data-k="level"]', r).value,
       })).filter(l => l.name),
       about: val('about'),
+      links: $$('[data-k="url"]', linkList).map(i => normalizeUrl(i.value)).filter(Boolean),
     };
   }
 
@@ -508,6 +554,9 @@
     const files = state.files.length
       ? `<dl>${state.files.map((f, n) => row(`ملف ${arNum(n + 1)}`, f.name)).join('')}</dl>`
       : '<p class="empty">بدون مرفقات</p>';
+    const links = d.links.length
+      ? '<ul class="links">' + d.links.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener" dir="ltr">${esc(u)}</a></li>`).join('') + '</ul>'
+      : '<p class="empty">بدون روابط</p>';
 
     $('#review').innerHTML = `
       <div class="review-head">
@@ -519,7 +568,8 @@
       ${sec('التعليم', 2, `<dl>${row('المؤهل', d.educationLevel)}${row('التخصص', d.major)}${row('الجهة', d.institution)}${row('سنة التخرج', d.gradYear)}${row('المعدل', d.gpa)}</dl>`)}
       ${sec('الخبرات', 3, exps)}
       ${sec('الوظيفة والتوفر', 4, `<dl>${row('الوظيفة', d.position)}${row('متاح من', d.availableFrom)}${row('الفترة', d.shift)}${row('مواصلات', d.transport)}${row('المهارات', d.skills)}${row('اللغات', d.languages.map(l => `${l.name} (${l.level})`).join('، '))}${row('نبذة', d.about)}</dl>`)}
-      ${sec('المرفقات', 5, files)}`;
+      ${sec('المرفقات', 5, files)}
+      ${sec('أعمالي', 5, links)}`;
     $$('[data-goto]', $('#review')).forEach(b => b.addEventListener('click', () => show(+b.dataset.goto)));
   }
 
@@ -647,6 +697,7 @@
     addLanguage({ name: 'العربية', level: 'اللغة الأم' });
     addLanguage({ name: 'الإنجليزية', level: 'متوسط' });
   }
+  addLink();
   syncNoExperience();
   updatePhotoTag();
   $('#aboutCount').textContent = val('about').length;
