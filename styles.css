@@ -122,6 +122,8 @@ a { color: var(--teal); text-underline-offset: 3px; }
 @media (min-width: 900px) {
   .layout { grid-template-columns: 250px minmax(0, 1fr); align-items: start; gap: 24px; margin-top: -56px; }
   .rail { position: sticky; top: 24px; padding: 22px 20px; }
+  /* صفحة النجاح أو الإغلاق: مسار الخطوات مخفي، فالبطاقة تاخذ عموداً واحداً في الوسط */
+  .layout:has(> .rail[hidden]) { grid-template-columns: minmax(0, 1fr); max-width: 720px; }
   .rail-compact { display: none; }
   .rail-list { display: block; list-style: none; margin: 0; padding: 0; counter-reset: step; position: relative; }
   .rail-list::before {
