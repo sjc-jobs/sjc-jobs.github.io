@@ -234,6 +234,14 @@
           </label>
           <ul class="file-list" id="fileList"></ul>
           <p class="error-msg" data-error-for="attachments"></p>
+
+          <div class="field works">
+            <span class="label-text" id="linksLabel">أعمالي <span class="tag">(اختياري)</span></span>
+            <p class="hint works-hint">أضف روابط تعرض أعمالك أو خبراتك، مثل: ملف أعمال، LinkedIn، Behance، GitHub، أو مجلد Google Drive.</p>
+            <div id="linkList" class="link-list" role="group" aria-labelledby="linksLabel"></div>
+            <button type="button" class="add-btn small" id="addLink">إضافة رابط</button>
+            <p class="error-msg" data-error-for="links"></p>
+          </div>
         </fieldset>
 
         <!-- 7. المراجعة -->
@@ -316,6 +324,15 @@
         <textarea data-k="tasks" rows="2" maxlength="600"></textarea>
       </div>
       <p class="error-msg" data-item-error></p>
+    </div>
+  </template>
+
+  <template id="linkTpl">
+    <div class="link-row">
+      <input type="url" data-k="url" maxlength="300" dir="ltr" inputmode="url" placeholder="https://" aria-label="رابط من أعمالي">
+      <button type="button" class="icon-btn" data-remove aria-label="حذف الرابط">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>
+      </button>
     </div>
   </template>
 
