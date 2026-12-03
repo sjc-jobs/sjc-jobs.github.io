@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0F5E57">
+  <title>التقديم على الوظائف الموسمية</title>
+  <meta name="description" content="قدّم على الوظائف الموسمية خلال دقائق، من جوالك أو جهازك.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Reem+Kufi:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="demo-banner" id="demoBanner" hidden>وضع التجربة: البيانات لا تُرسل لأي مكان. أضف رابط الـ API في config.js لتفعيل الإرسال.</div>
+
+  <header class="masthead">
+    <div class="masthead-inner">
+      <p class="company" id="companyName"></p>
+      <h1>قدّم على وظائف الموسم</h1>
+      <p class="lede">املأ بياناتك مرة واحدة، وتصلنا سيرتك بشكل موحد ومرتب. يستغرق التقديم حوالي ٥ دقائق.</p>
+    </div>
+  </header>
+
+  <main class="layout" id="app">
+    <!-- مسار الخطوات -->
+    <nav class="rail" aria-label="خطوات التقديم">
+      <div class="rail-compact" aria-hidden="true">
+        <span id="railCount">الخطوة ١ من ٧</span>
+        <strong id="railTitle">البيانات الشخصية</strong>
+        <div class="rail-bar"><span id="railFill"></span></div>
+      </div>
+      <ol class="rail-list" id="railList">
+        <li data-step="0">البيانات الشخصية</li>
+        <li data-step="1">التواصل</li>
+        <li data-step="2">التعليم</li>
+        <li data-step="3">الخبرات</li>
+        <li data-step="4">الوظيفة والتوفر</li>
+        <li data-step="5">المرفقات</li>
+        <li data-step="6">المراجعة والإرسال</li>
+      </ol>
+    </nav>
+
+    <section class="sheet" id="sheet">
+      <form id="applyForm" novalidate autocomplete="on">
+        <!-- مصيدة البوتات: لا يراها الإنسان -->
+        <div class="hp" aria-hidden="true">
+          <label>اترك هذا الحقل فارغاً <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+        </div>
+
+        <!-- 1. البيانات الشخصية -->
+        <fieldset class="step" data-step="0" data-title="البيانات الشخصية">
+          <legend>البيانات الشخصية</legend>
+
+          <div class="photo-field" id="photoField">
+            <button type="button" class="photo-drop" id="photoButton" aria-describedby="photoHint">
+              <img id="photoPreview" alt="" hidden>
+              <span class="photo-empty" id="photoEmpty">
+                <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5Z"/></svg>
+              </span>
+            </button>
+            <div class="photo-text">
+              <span class="label-text">الصورة الشخصية <span class="tag" id="photoTag">(اختياري)</span></span>
+              <p class="hint" id="photoHint">صورة واضحة للوجه بخلفية فاتحة. تُضغط تلقائياً قبل الإرسال.</p>
+              <div class="photo-actions">
+                <button type="button" class="link-btn" id="photoChoose">اختيار صورة</button>
+                <button type="button" class="link-btn danger" id="photoRemove" hidden>حذف الصورة</button>
+              </div>
+              <p class="error-msg" data-error-for="photo"></p>
+            </div>
+            <input type="file" id="photoInput" accept="image/jpeg,image/png,image/*" hidden>
+          </div>
+
+          <div class="field">
+            <label for="fullName">الاسم الكامل</label>
+            <input id="fullName" name="fullName" type="text" autocomplete="name" maxlength="120" placeholder="الاسم كما في الهوية">
+            <p class="error-msg" data-error-for="fullName"></p>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="nationalId">رقم الهوية أو الإقامة</label>
+              <input id="nationalId" name="nationalId" type="text" inputmode="numeric" maxlength="10" dir="ltr" placeholder="1xxxxxxxxx">
+              <p class="error-msg" data-error-for="nationalId"></p>
+            </div>
+            <div class="field">
+              <label for="nationality">الجنسية</label>
+              <select id="nationality" name="nationality"></select>
+              <p class="error-msg" data-error-for="nationality"></p>
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="label-text" id="genderLabel">الجنس</span>
+            <div class="choices" role="radiogroup" aria-labelledby="genderLabel">
+              <label class="choice"><input type="radio" name="gender" value="ذكر"><span>ذكر</span></label>
+              <label class="choice"><input type="radio" name="gender" value="أنثى"><span>أنثى</span></label>
+            </div>
+            <p class="error-msg" data-error-for="gender"></p>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="birthDate">تاريخ الميلاد</label>
+              <input id="birthDate" name="birthDate" type="date">
+              <p class="error-msg" data-error-for="birthDate"></p>
+            </div>
+            <div class="field">
+              <label for="city">مدينة السكن</label>
+              <select id="city" name="city"></select>
+              <p class="error-msg" data-error-for="city"></p>
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- 2. التواصل -->
+        <fieldset class="step" data-step="1" data-title="التواصل" hidden>
+          <legend>التواصل</legend>
+          <div class="field">
+            <label for="phone">رقم الجوال</label>
+            <input id="phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="10" dir="ltr" placeholder="05xxxxxxxx">
+            <p class="hint">سنتواصل معك عبر هذا الرقم، تأكد أنه صحيح.</p>
+            <p class="error-msg" data-error-for="phone"></p>
+          </div>
+          <div class="field">
+            <label for="email">البريد الإلكتروني <span class="tag">(اختياري)</span></label>
+            <input id="email" name="email" type="email" autocomplete="email" maxlength="120" dir="ltr" placeholder="name@example.com">
+            <p class="error-msg" data-error-for="email"></p>
+          </div>
+        </fieldset>
+
+        <!-- 3. التعليم -->
+        <fieldset class="step" data-step="2" data-title="التعليم" hidden>
+          <legend>التعليم</legend>
+          <div class="field">
+            <label for="educationLevel">أعلى مؤهل</label>
+            <select id="educationLevel" name="educationLevel">
+              <option value="">اختر المؤهل</option>
+              <option>ابتدائي</option><option>متوسط</option><option>ثانوي</option><option>دبلوم</option>
+              <option>بكالوريوس</option><option>ماجستير</option><option>دكتوراه</option>
+            </select>
+            <p class="error-msg" data-error-for="educationLevel"></p>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="major">التخصص <span class="tag">(اختياري)</span></label>
+              <input id="major" name="major" type="text" maxlength="80" placeholder="مثال: إدارة أعمال">
+            </div>
+            <div class="field">
+              <label for="institution">الجامعة أو المدرسة <span class="tag">(اختياري)</span></label>
+              <input id="institution" name="institution" type="text" maxlength="120">
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="gradYear">سنة التخرج <span class="tag">(اختياري)</span></label>
+              <input id="gradYear" name="gradYear" type="text" inputmode="numeric" maxlength="4" dir="ltr" placeholder="2024">
+              <p class="error-msg" data-error-for="gradYear"></p>
+            </div>
+            <div class="field">
+              <label for="gpa">المعدل <span class="tag">(اختياري)</span></label>
+              <input id="gpa" name="gpa" type="text" maxlength="20" dir="ltr" placeholder="4.2 / 5">
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- 4. الخبرات -->
+        <fieldset class="step" data-step="3" data-title="الخبرات" hidden>
+          <legend>الخبرات</legend>
+          <p class="step-intro">أضف الأعمال السابقة، ولو كانت موسمية أو تطوعية. ابدأ بالأحدث.</p>
+          <label class="check">
+            <input type="checkbox" id="noExperience" name="noExperience">
+            <span>ليس لدي خبرة عملية سابقة</span>
+          </label>
+          <div id="experienceList" class="repeat-list"></div>
+          <button type="button" class="add-btn" id="addExperience">إضافة خبرة</button>
+          <p class="error-msg" data-error-for="experiences"></p>
+        </fieldset>
+
+        <!-- 5. الوظيفة والتوفر -->
+        <fieldset class="step" data-step="4" data-title="الوظيفة والتوفر" hidden>
+          <legend>الوظيفة والتوفر</legend>
+          <div class="field">
+            <label for="position">الوظيفة المطلوبة</label>
+            <select id="position" name="position"></select>
+            <p class="error-msg" data-error-for="position"></p>
+          </div>
+          <div class="field">
+            <label for="availableFrom">متى تستطيع البدء؟</label>
+            <input id="availableFrom" name="availableFrom" type="date">
+            <p class="error-msg" data-error-for="availableFrom"></p>
+          </div>
+          <div class="field">
+            <span class="label-text" id="shiftLabel">الفترة المفضلة</span>
+            <div class="choices" role="radiogroup" aria-labelledby="shiftLabel">
+              <label class="choice"><input type="radio" name="shift" value="صباحية"><span>صباحية</span></label>
+              <label class="choice"><input type="radio" name="shift" value="مسائية"><span>مسائية</span></label>
+              <label class="choice"><input type="radio" name="shift" value="أي فترة"><span>أي فترة</span></label>
+            </div>
+            <p class="error-msg" data-error-for="shift"></p>
+          </div>
+          <div class="field">
+            <span class="label-text" id="transportLabel">هل لديك وسيلة مواصلات؟</span>
+            <div class="choices" role="radiogroup" aria-labelledby="transportLabel">
+              <label class="choice"><input type="radio" name="transport" value="نعم"><span>نعم</span></label>
+              <label class="choice"><input type="radio" name="transport" value="لا"><span>لا</span></label>
+            </div>
+            <p class="error-msg" data-error-for="transport"></p>
+          </div>
+          <div class="field">
+            <label for="skills">المهارات <span class="tag">(اختياري)</span></label>
+            <textarea id="skills" name="skills" rows="2" maxlength="600" placeholder="مثال: التعامل مع العملاء، Excel، الإسعافات الأولية"></textarea>
+          </div>
+          <div class="field">
+            <span class="label-text">اللغات</span>
+            <div id="languageList" class="lang-list"></div>
+            <button type="button" class="add-btn small" id="addLanguage">إضافة لغة</button>
+          </div>
+          <div class="field">
+            <label for="about">نبذة عنك <span class="tag">(اختياري)</span></label>
+            <textarea id="about" name="about" rows="3" maxlength="600" placeholder="سطران أو ثلاثة عن نفسك وما يميزك"></textarea>
+            <p class="hint counter"><span id="aboutCount">0</span> / 600</p>
+          </div>
+        </fieldset>
+
+        <!-- 6. المرفقات -->
+        <fieldset class="step" data-step="5" data-title="المرفقات" hidden>
+          <legend>المرفقات <span class="tag">(اختياري)</span></legend>
+          <p class="step-intro">يمكنك إرفاق سيرتك الذاتية الأصلية والشهادات. حتى ٥ ملفات، وحجم كل ملف ٢ ميغابايت كحد أقصى، بصيغة PDF أو JPG أو PNG.</p>
+          <label class="dropzone" id="dropzone" for="fileInput">
+            <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M19 15v4H5v-4H3v6h18v-6h-2ZM11 4.83V16h2V4.83l3.59 3.58L18 7l-6-6-6 6 1.41 1.41L11 4.83Z"/></svg>
+            <span><strong>اختر الملفات</strong> أو اسحبها إلى هنا</span>
+            <input type="file" id="fileInput" multiple accept="application/pdf,image/jpeg,image/png">
+          </label>
+          <ul class="file-list" id="fileList"></ul>
+          <p class="error-msg" data-error-for="attachments"></p>
+        </fieldset>
+
+        <!-- 7. المراجعة -->
+        <fieldset class="step" data-step="6" data-title="المراجعة والإرسال" hidden>
+          <legend>راجع بياناتك</legend>
+          <p class="step-intro">هكذا ستصلنا سيرتك. اضغط "تعديل" لتصحيح أي قسم.</p>
+          <div id="review" class="review"></div>
+          <label class="check consent">
+            <input type="checkbox" id="consent" name="consent">
+            <span>أوافق على استخدام بياناتي لأغراض التوظيف فقط، وفق نظام حماية البيانات الشخصية.</span>
+          </label>
+          <p class="error-msg" data-error-for="consent"></p>
+          <p class="error-msg form-error" id="formError" role="alert"></p>
+        </fieldset>
+
+        <div class="nav-buttons">
+          <button type="button" class="btn ghost" id="prevBtn" hidden>السابق</button>
+          <button type="button" class="btn primary" id="nextBtn">التالي</button>
+          <button type="submit" class="btn primary" id="submitBtn" hidden>إرسال الطلب</button>
+        </div>
+        <p class="draft-note" id="draftNote">بياناتك تُحفظ على جهازك تلقائياً حتى ترسل الطلب.</p>
+      </form>
+
+      <!-- جاري الإرسال -->
+      <div class="state" id="sendingState" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <h2 id="sendingTitle">جارٍ إرسال طلبك</h2>
+        <p id="sendingText">لا تغلق الصفحة.</p>
+        <div class="progress" id="uploadProgress" hidden><span id="uploadFill"></span></div>
+      </div>
+
+      <!-- تم الإرسال -->
+      <div class="state success" id="successState" hidden tabindex="-1">
+        <div class="seal" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="34" height="34"><path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17Z"/></svg>
+        </div>
+        <h2>تم استلام طلبك</h2>
+        <p>رقم طلبك</p>
+        <p class="ref" id="refNumber" dir="ltr"></p>
+        <p class="hint">احتفظ بهذا الرقم. سنتواصل معك على جوالك إذا تم ترشيحك.</p>
+        <p class="error-msg" id="uploadWarning"></p>
+      </div>
+
+      <!-- التقديم مغلق -->
+      <div class="state" id="closedState" hidden>
+        <h2>التقديم مغلق حالياً</h2>
+        <p id="closedText"></p>
+      </div>
+    </section>
+  </main>
+
+  <template id="experienceTpl">
+    <div class="repeat-item">
+      <div class="repeat-head">
+        <strong class="repeat-title">خبرة</strong>
+        <button type="button" class="link-btn danger" data-remove>حذف</button>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>جهة العمل</label>
+          <input type="text" data-k="company" maxlength="100">
+        </div>
+        <div class="field">
+          <label>المسمى الوظيفي</label>
+          <input type="text" data-k="title" maxlength="100">
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>من</label>
+          <input type="month" data-k="from" placeholder="2024-01">
+        </div>
+        <div class="field">
+          <label>إلى</label>
+          <input type="month" data-k="to" placeholder="2024-06">
+          <label class="check inline"><input type="checkbox" data-k="current"><span>أعمل فيها حالياً</span></label>
+        </div>
+      </div>
+      <div class="field">
+        <label>أبرز المهام <span class="tag">(اختياري)</span></label>
+        <textarea data-k="tasks" rows="2" maxlength="600"></textarea>
+      </div>
+      <p class="error-msg" data-item-error></p>
+    </div>
+  </template>
+
+  <template id="languageTpl">
+    <div class="lang-row">
+      <input type="text" data-k="name" maxlength="30" placeholder="اللغة" aria-label="اللغة">
+      <select data-k="level" aria-label="المستوى">
+        <option>مبتدئ</option><option>متوسط</option><option>جيد</option><option>ممتاز</option><option>اللغة الأم</option>
+      </select>
+      <button type="button" class="icon-btn" data-remove aria-label="حذف اللغة">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>
+      </button>
+    </div>
+  </template>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
