@@ -20,8 +20,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://script.google.com">
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Reem+Kufi:wght@700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <div class="demo-banner" id="demoBanner" hidden>وضع التجربة: البيانات لا تُرسل لأي مكان. أضف رابط الـ API في config.js لتفعيل الإرسال.</div>
@@ -31,7 +31,6 @@
     <div class="masthead-inner">
       <p class="company" id="companyName"></p>
       <h1>قدّم على وظائف الموسم</h1>
-      <p class="lede">املأ بياناتك مرة واحدة، وتصلنا سيرتك بشكل موحد ومرتب. يستغرق التقديم حوالي ٥ دقائق.</p>
     </div>
   </header>
 
@@ -67,23 +66,26 @@
 
           <div class="field">
             <label for="fullName">الاسم الكامل <span class="req" aria-hidden="true">*</span></label>
-            <input id="fullName" name="fullName" type="text" autocomplete="name" maxlength="120" dir="auto" required
+            <input id="fullName" name="fullName" type="text" autocomplete="name" maxlength="120" dir="rtl" required
                    placeholder="الاسم كما في الهوية" aria-describedby="fullNameErr">
             <p class="error-msg" id="fullNameErr" data-error-for="fullName"></p>
           </div>
 
           <div class="grid-2">
             <div class="field">
-              <label for="nationalId">رقم الهوية أو الإقامة <span class="req" aria-hidden="true">*</span></label>
-              <input id="nationalId" name="nationalId" type="text" inputmode="numeric" autocomplete="off" dir="ltr" required
-                     placeholder="1xxxxxxxxx" aria-describedby="nationalIdHint nationalIdWarn nationalIdErr">
-              <p class="hint" id="nationalIdHint">نحتاجه عند التعاقد فقط.</p>
+              <label for="nationalId">رقم الهوية أو الإقامة أو الجواز <span class="req" aria-hidden="true">*</span></label>
+              <input id="nationalId" name="nationalId" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" dir="rtl" required
+                     placeholder="مثال: 1012345678" aria-describedby="nationalIdWarn nationalIdErr">
               <p class="warn-msg" id="nationalIdWarn" aria-live="polite"></p>
               <p class="error-msg" id="nationalIdErr" data-error-for="nationalId"></p>
             </div>
             <div class="field">
-              <label for="nationality">الجنسية <span class="req" aria-hidden="true">*</span></label>
-              <select id="nationality" name="nationality" required aria-describedby="nationalityErr"></select>
+              <label for="nationalityInput">الجنسية <span class="req" aria-hidden="true">*</span></label>
+              <div class="combo" data-combo="nationality">
+                <input id="nationalityInput" type="text" class="combo-input" placeholder="اكتب للبحث أو اختر"
+                       aria-describedby="nationalityErr">
+                <input type="hidden" name="nationality">
+              </div>
               <p class="error-msg" id="nationalityErr" data-error-for="nationality"></p>
             </div>
           </div>
@@ -118,16 +120,32 @@
 
           <div class="grid-2">
             <div class="field">
-              <label for="birthDate">تاريخ الميلاد <span class="req" aria-hidden="true">*</span></label>
-              <input id="birthDate" name="birthDate" type="date" autocomplete="bday" required aria-describedby="birthDateHint birthDateErr">
+              <span class="label-text" id="birthDateLabel">تاريخ الميلاد <span class="req" aria-hidden="true">*</span></span>
+              <div class="datefield" data-date="birthDate">
+                <button type="button" id="birthDateInput" class="date-btn" aria-haspopup="dialog"
+                        aria-labelledby="birthDateLabel birthDateText" aria-describedby="birthDateHint birthDateErr">
+                  <span class="date-text" id="birthDateText">اختر التاريخ</span>
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 2v2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7Zm-2 7h14v10H5V9Zm2 2v2h2v-2H7Zm4 0v2h2v-2h-2Zm4 0v2h2v-2h-2Z"/></svg>
+                </button>
+                <input type="hidden" name="birthDate">
+              </div>
               <p class="hint" id="birthDateHint">بالتاريخ الميلادي.</p>
               <p class="error-msg" id="birthDateErr" data-error-for="birthDate"></p>
             </div>
             <div class="field">
-              <label for="city">مدينة السكن <span class="req" aria-hidden="true">*</span></label>
-              <select id="city" name="city" required aria-describedby="cityErr"></select>
+              <label for="cityInput">مدينة السكن <span class="req" aria-hidden="true">*</span></label>
+              <div class="combo" data-combo="city">
+                <input id="cityInput" type="text" class="combo-input" placeholder="اكتب للبحث أو اختر"
+                       aria-describedby="cityErr">
+                <input type="hidden" name="city">
+              </div>
               <p class="error-msg" id="cityErr" data-error-for="city"></p>
             </div>
+          </div>
+          <div class="field" id="cityOtherField" hidden>
+            <label for="cityOther">اكتب اسم مدينتك <span class="req" aria-hidden="true">*</span></label>
+            <input id="cityOther" name="cityOther" type="text" maxlength="60" dir="rtl" aria-describedby="cityOtherErr">
+            <p class="error-msg" id="cityOtherErr" data-error-for="cityOther"></p>
           </div>
         </fieldset>
 
@@ -135,15 +153,21 @@
         <fieldset class="step" data-step="1" data-title="التواصل" hidden>
           <legend><h2 class="step-title" tabindex="-1">التواصل</h2></legend>
           <div class="field">
-            <label for="phone">رقم الجوال <span class="req" aria-hidden="true">*</span></label>
-            <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" required
-                   placeholder="05xxxxxxxx" aria-describedby="phoneHint phoneErr">
+            <label for="phoneNumber" id="phoneLabel">رقم الجوال <span class="req" aria-hidden="true">*</span></label>
+            <div class="phone-row" dir="ltr">
+              <div class="combo code-combo" data-combo="phoneCode">
+                <input id="phoneCodeInput" type="text" class="combo-input" aria-label="مفتاح الدولة" dir="ltr">
+                <input type="hidden" name="phoneCode">
+              </div>
+              <input id="phoneNumber" name="phoneNumber" type="tel" inputmode="numeric" autocomplete="tel-national" dir="ltr" required
+                     placeholder="05xxxxxxxx" aria-describedby="phoneHint phoneErr">
+            </div>
             <p class="hint" id="phoneHint">سنتواصل معك عبر هذا الرقم (اتصال أو واتساب)، تأكد أنه صحيح.</p>
             <p class="error-msg" id="phoneErr" data-error-for="phone"></p>
           </div>
           <div class="field">
-            <label for="email">البريد الإلكتروني <span class="tag">(اختياري)</span></label>
-            <input id="email" name="email" type="email" autocomplete="email" maxlength="120" dir="ltr"
+            <label for="email">البريد الإلكتروني <span class="req" aria-hidden="true">*</span></label>
+            <input id="email" name="email" type="email" autocomplete="email" maxlength="120" dir="ltr" required
                    placeholder="name@example.com" aria-describedby="emailErr">
             <p class="error-msg" id="emailErr" data-error-for="email"></p>
           </div>
@@ -163,24 +187,27 @@
           </div>
           <div class="grid-2">
             <div class="field">
-              <label for="major">التخصص <span class="tag">(اختياري)</span></label>
-              <input id="major" name="major" type="text" maxlength="80" placeholder="مثال: إدارة أعمال">
+              <label for="major">التخصص <span class="req" aria-hidden="true">*</span></label>
+              <input id="major" name="major" type="text" maxlength="80" required placeholder="مثال: إدارة أعمال" aria-describedby="majorErr">
+              <p class="error-msg" id="majorErr" data-error-for="major"></p>
             </div>
             <div class="field">
-              <label for="institution">الجامعة أو المدرسة <span class="tag">(اختياري)</span></label>
-              <input id="institution" name="institution" type="text" maxlength="120">
+              <label for="institution">الجامعة أو المدرسة <span class="req" aria-hidden="true">*</span></label>
+              <input id="institution" name="institution" type="text" maxlength="120" required aria-describedby="institutionErr">
+              <p class="error-msg" id="institutionErr" data-error-for="institution"></p>
             </div>
           </div>
           <div class="grid-2">
             <div class="field">
-              <label for="gradYear">سنة التخرج <span class="tag">(اختياري)</span></label>
-              <input id="gradYear" name="gradYear" type="text" inputmode="numeric" maxlength="4" dir="ltr"
+              <label for="gradYear">سنة التخرج <span class="req" aria-hidden="true">*</span></label>
+              <input id="gradYear" name="gradYear" type="text" inputmode="numeric" maxlength="4" dir="ltr" required
                      placeholder="2024" aria-describedby="gradYearErr">
               <p class="error-msg" id="gradYearErr" data-error-for="gradYear"></p>
             </div>
             <div class="field">
-              <label for="gpa">المعدل <span class="tag">(اختياري)</span></label>
-              <input id="gpa" name="gpa" type="text" maxlength="20" dir="ltr" placeholder="4.2 / 5">
+              <label for="gpa">المعدل <span class="req" aria-hidden="true">*</span></label>
+              <input id="gpa" name="gpa" type="text" maxlength="20" dir="ltr" required placeholder="4.2 / 5" aria-describedby="gpaErr">
+              <p class="error-msg" id="gpaErr" data-error-for="gpa"></p>
             </div>
           </div>
         </fieldset>
@@ -207,8 +234,15 @@
             <p class="error-msg" id="positionErr" data-error-for="position"></p>
           </div>
           <div class="field">
-            <label for="availableFrom">متى تستطيع البدء؟ <span class="req" aria-hidden="true">*</span></label>
-            <input id="availableFrom" name="availableFrom" type="date" required aria-describedby="availableFromErr">
+            <span class="label-text" id="availableFromLabel">متى تستطيع البدء؟ <span class="req" aria-hidden="true">*</span></span>
+            <div class="datefield" data-date="availableFrom">
+              <button type="button" id="availableFromInput" class="date-btn" aria-haspopup="dialog"
+                      aria-labelledby="availableFromLabel availableFromText" aria-describedby="availableFromErr">
+                <span class="date-text" id="availableFromText">اختر التاريخ</span>
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 2v2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7Zm-2 7h14v10H5V9Zm2 2v2h2v-2H7Zm4 0v2h2v-2h-2Zm4 0v2h2v-2h-2Z"/></svg>
+              </button>
+              <input type="hidden" name="availableFrom">
+            </div>
             <p class="error-msg" id="availableFromErr" data-error-for="availableFrom"></p>
           </div>
           <div class="field">
@@ -246,15 +280,34 @@
 
         <!-- 6. المرفقات وأعمالي -->
         <fieldset class="step" data-step="5" data-title="المرفقات وأعمالي" hidden>
-          <legend><h2 class="step-title" tabindex="-1">المرفقات وأعمالي <span class="tag">(اختياري)</span></h2></legend>
-          <p class="step-intro">يمكنك إرفاق سيرتك الذاتية الأصلية والشهادات. حتى ٥ ملفات، وحجم كل ملف ٢ ميغابايت كحد أقصى، بصيغة PDF أو JPG أو PNG.</p>
-          <label class="dropzone" id="dropzone" for="fileInput">
-            <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M19 15v4H5v-4H3v6h18v-6h-2ZM11 4.83V16h2V4.83l3.59 3.58L18 7l-6-6-6 6 1.41 1.41L11 4.83Z"/></svg>
-            <span><strong>اختر الملفات</strong> أو اسحبها إلى هنا</span>
-            <input type="file" id="fileInput" multiple accept="application/pdf,image/jpeg,image/png" aria-describedby="attachmentsErr">
-          </label>
-          <ul class="file-list" id="fileList"></ul>
-          <p class="error-msg" id="attachmentsErr" data-error-for="attachments" aria-live="polite"></p>
+          <legend><h2 class="step-title" tabindex="-1">المرفقات وأعمالي</h2></legend>
+          <p class="step-intro">ارفع سيرتك الذاتية، ويمكنك إضافة شهاداتك وروابط أعمالك. حجم كل ملف ٢ ميغابايت كحد أقصى.</p>
+
+          <div class="field">
+            <span class="label-text" id="cvLabel">السيرة الذاتية (CV) <span class="req" aria-hidden="true">*</span></span>
+            <label class="dropzone" id="cvDrop" for="cvInput">
+              <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Zm4 18H6V4h7v5h5v11ZM8 12h8v2H8v-2Zm0 4h8v2H8v-2Z"/></svg>
+              <span><strong>اختر ملف سيرتك الذاتية</strong> أو اسحبه إلى هنا</span>
+              <small>PDF أو Word أو صورة</small>
+              <input type="file" id="cvInput" aria-labelledby="cvLabel" aria-describedby="cvErr"
+                     accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png">
+            </label>
+            <ul class="file-list" id="cvList"></ul>
+            <p class="error-msg" id="cvErr" data-error-for="cv" aria-live="polite"></p>
+          </div>
+
+          <div class="field">
+            <span class="label-text" id="filesLabel">شهادات ومرفقات أخرى <span class="tag">(اختياري)</span></span>
+            <label class="dropzone small" id="dropzone" for="fileInput">
+              <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M19 15v4H5v-4H3v6h18v-6h-2ZM11 4.83V16h2V4.83l3.59 3.58L18 7l-6-6-6 6 1.41 1.41L11 4.83Z"/></svg>
+              <span><strong>اختر الملفات</strong> أو اسحبها إلى هنا</span>
+              <small>حتى ٤ ملفات</small>
+              <input type="file" id="fileInput" multiple aria-labelledby="filesLabel" aria-describedby="attachmentsErr"
+                     accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png">
+            </label>
+            <ul class="file-list" id="fileList"></ul>
+            <p class="error-msg" id="attachmentsErr" data-error-for="attachments" aria-live="polite"></p>
+          </div>
 
           <div class="field works">
             <span class="label-text" id="linksLabel">أعمالي <span class="tag">(اختياري)</span></span>
@@ -272,7 +325,7 @@
           <div id="review" class="review"></div>
           <label class="check consent">
             <input type="checkbox" id="consent" name="consent" aria-describedby="consentErr">
-            <span>أوافق على استخدام بياناتي لأغراض التوظيف فقط، وفق <a href="privacy.html" target="_blank" rel="noopener">سياسة الخصوصية</a> ونظام حماية البيانات الشخصية.</span>
+            <span>أقرّ بأن جميع البيانات المدخلة صحيحة.</span>
           </label>
           <p class="error-msg" id="consentErr" data-error-for="consent"></p>
           <p class="error-msg form-error" id="formError" role="alert"></p>
@@ -308,7 +361,6 @@
         <ul class="next-steps">
           <li><strong>ماذا بعد؟</strong> يراجع فريق التوظيف طلبك، وإذا تم ترشيحك نتواصل معك على جوالك باتصال أو واتساب.</li>
           <li><strong>لا تقدّم مرة ثانية.</strong> طلبك محفوظ، وتكرار التقديم لا يزيد فرصتك.</li>
-          <li><strong>لا نطلب أي رسوم</strong> في أي مرحلة من مراحل التوظيف.</li>
           <li id="contactLine" hidden></li>
         </ul>
       </div>
@@ -321,9 +373,25 @@
     </section>
   </main>
 
-  <footer class="site-foot">
-    <a href="privacy.html">سياسة الخصوصية</a>
-  </footer>
+  <!-- التقويم المنبثق (واحد مشترك لكل خانات التاريخ) -->
+  <div class="date-backdrop" id="dateBackdrop" hidden></div>
+  <div class="date-pop" id="datePop" role="dialog" aria-modal="false" aria-labelledby="datePopTitle" hidden>
+    <p class="sr-only" id="datePopTitle">اختيار التاريخ</p>
+    <div class="date-head">
+      <button type="button" class="date-nav" id="datePrev" aria-label="الشهر السابق">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41Z"/></svg>
+      </button>
+      <select id="dateMonth" aria-label="الشهر"></select>
+      <select id="dateYear" aria-label="السنة"></select>
+      <button type="button" class="date-nav" id="dateNext" aria-label="الشهر التالي">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M15.41 16.59 10.83 12l4.58-4.59L14 6l-6 6 6 6 1.41-1.41Z"/></svg>
+      </button>
+    </div>
+    <div class="date-grid" id="dateGrid" role="grid" aria-labelledby="datePopTitle"></div>
+    <div class="date-foot">
+      <button type="button" class="link-btn" id="dateClose">إغلاق</button>
+    </div>
+  </div>
 
   <template id="experienceTpl">
     <div class="repeat-item">
@@ -387,7 +455,8 @@
     </div>
   </template>
 
-  <script src="config.js?v=4"></script>
-  <script src="app.js?v=4"></script>
+  <script src="config.js?v=6"></script>
+  <script src="lists.js?v=6"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

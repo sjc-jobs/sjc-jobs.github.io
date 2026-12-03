@@ -5,9 +5,13 @@
   const API = String(CFG.API_URL || '').trim();
   const DEMO = !API;
   const OLD_DRAFT_KEY = 'seasonal-apply-draft-v1'; // مسودة من نسخة سابقة، تُحذف عند فتح الصفحة
-  const MAX_FILES = 5;
+  const LISTS = window.APP_LISTS || { NATIONALITIES: [], COUNTRIES: [], CITIES: [] };
+  const MAX_OTHER_FILES = 4; // + السيرة الذاتية = 5 ملفات
   const MAX_FILE_BYTES = 2 * 1024 * 1024;
-  const FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
+  const DOC = 'application/msword';
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', DOC, DOCX];
+  const CITY_OTHER = 'أخرى';
   const MAX_EXPERIENCES = 8;
   const MAX_LANGUAGES = 6;
   const MAX_LINKS = 5;
@@ -15,14 +19,21 @@
 
   // الحقل ← رقم الخطوة (لعرض أخطاء الخادم في مكانها)
   const FIELD_STEP = {
-    photo: 0, fullName: 0, nationalId: 0, nationality: 0, gender: 0, birthDate: 0, city: 0,
+    photo: 0, fullName: 0, nationalId: 0, nationality: 0, gender: 0, birthDate: 0, city: 0, cityOther: 0,
     phone: 1, email: 1,
-    educationLevel: 2, gradYear: 2,
+    educationLevel: 2, major: 2, institution: 2, gradYear: 2, gpa: 2,
     experiences: 3,
     position: 4, availableFrom: 4, shift: 4, transport: 4,
-    attachments: 5, links: 5,
+    cv: 5, attachments: 5, links: 5,
     consent: 6,
   };
+  // حقول مخفية تعرض أخطاءها على عنصر ظاهر
+  const PROXY = {
+    nationality: '#nationalityInput', city: '#cityInput', birthDate: '#birthDateInput',
+    availableFrom: '#availableFromInput', phone: '#phoneNumber', cv: '#cvInput',
+  };
+  // حقول تُمسح رسالة خطئها عند تعديل حقل آخر
+  const ERROR_ALIAS = { phoneNumber: 'phone', phoneCode: 'phone' };
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -40,7 +51,8 @@
     maxStep: 0,
     reviewed: false,
     photo: null,        // { dataUrl }
-    files: [],          // File[]
+    cv: null,           // File: السيرة الذاتية (إجبارية)
+    files: [],          // File[]: مرفقات أخرى
     dirty: false,
     sending: false,
     submitted: false,
@@ -89,14 +101,14 @@
     }
   };
 
-  // يقبل 05xxxxxxxx و +966 5xxxxxxxx و 00966 و 5xxxxxxxx، ويرجع الصيغة المحلية
-  const normPhone = raw => {
-    let d = toLatin(raw).replace(/\D/g, '');
-    if (d.startsWith('00966')) d = d.slice(5);
-    else if (d.startsWith('966')) d = d.slice(3);
-    if (d.length === 9 && d[0] === '5') d = '0' + d;
-    return d;
-  };
+  // رقم الهوية أو الإقامة أو الجواز: حروف إنجليزية كبيرة وأرقام فقط، حتى 10 خانات
+  const cleanId = v => toLatin(v).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+
+  // للبحث بالعربي: أ/إ/آ = ا، ة = ه، ى = ي، وبدون تشكيل
+  const normSearch = s => toLatin(String(s || ''))
+    .replace(/[ً-ْـ]/g, '')
+    .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
 
   // الرقم الأخير في الهوية/الإقامة رقم تحقق (خوارزمية لون). نستخدمه للتنبيه فقط
   const idChecksumOk = id => {
@@ -113,8 +125,9 @@
   function fileType(file) {
     if (FILE_TYPES.includes(file.type)) return file.type;
     const ext = (file.name.split('.').pop() || '').toLowerCase();
-    return { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' }[ext] || '';
+    return { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', doc: DOC, docx: DOCX }[ext] || '';
   }
+  const fileBadge = f => { const t = fileType(f); return t === 'application/pdf' ? 'PDF' : t === DOC || t === DOCX ? 'DOC' : 'IMG'; };
 
   function readBase64(file) {
     return new Promise((resolve, reject) => {
@@ -150,12 +163,317 @@
     return !!current;
   }
 
-  function fillLists(positions, cities) {
+  function fillPositions(positions) {
     const lostPosition = fillSelect($('#position'), positions, 'اختر الوظيفة');
-    const lostCity = fillSelect($('#city'), cities, 'اختر المدينة');
     if (lostPosition) $('#positionErr').textContent = 'الوظيفة التي اخترتها لم تعد متاحة، اختر وظيفة أخرى.';
-    if (lostCity) $('#cityErr').textContent = 'المدينة التي اخترتها لم تعد في القائمة، اختر من جديد.';
   }
+
+  /* ---------- قائمة اختيار مع بحث (الجنسية، المدينة، مفتاح الدولة) ---------- */
+
+  let comboSeq = 0;
+  function makeCombo(root, items, opts = {}) {
+    const input = $('.combo-input', root);
+    const hidden = $('input[type="hidden"]', root);
+    const listId = 'combo' + (++comboSeq) + '-list';
+    const list = document.createElement('ul');
+    list.className = 'combo-list';
+    list.id = listId;
+    list.dir = 'rtl';
+    list.setAttribute('role', 'listbox');
+    list.hidden = true;
+    root.appendChild(list);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-controls', listId);
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('spellcheck', 'false');
+    items.forEach(it => { it.norm = normSearch(it.label + ' ' + (it.keys || '')); });
+
+    let shown = [], active = -1, selected = null;
+    const textOf = it => it ? (it.display || it.label) : '';
+
+    function setActive(n, scroll = true) {
+      active = n;
+      $$('.combo-opt', list).forEach((li, i) => {
+        li.classList.toggle('active', i === n);
+        li.setAttribute('aria-selected', String(i === n));
+      });
+      const el = n >= 0 ? document.getElementById(listId + '-' + n) : null;
+      if (el) {
+        input.setAttribute('aria-activedescendant', el.id);
+        if (scroll) el.scrollIntoView({ block: 'nearest' });
+      } else {
+        input.removeAttribute('aria-activedescendant');
+      }
+    }
+
+    function render(filter) {
+      const q = normSearch(filter);
+      shown = q ? items.filter(it => it.norm.includes(q)) : items.slice();
+      if (q) {
+        const score = it => (it.value === q.replace(/^(\+|00)/, '') || normSearch(it.display) === q) ? 0
+          : normSearch(it.label).startsWith(q) ? 1 : 2;
+        shown = shown.map((it, i) => ({ it, i, s: score(it) })).sort((a, b) => a.s - b.s || a.i - b.i).map(x => x.it);
+      }
+      list.innerHTML = '';
+      if (!shown.length) {
+        const li = document.createElement('li');
+        li.className = 'combo-empty';
+        li.setAttribute('role', 'option');
+        li.setAttribute('aria-disabled', 'true');
+        li.textContent = 'لا توجد نتائج';
+        list.appendChild(li);
+      }
+      shown.forEach((it, n) => {
+        const li = document.createElement('li');
+        li.id = listId + '-' + n;
+        li.className = 'combo-opt' + (it === selected ? ' current' : '');
+        li.setAttribute('role', 'option');
+        li.innerHTML = opts.renderItem ? opts.renderItem(it) : esc(it.label);
+        li.addEventListener('mousedown', ev => { ev.preventDefault(); pick(it); });
+        list.appendChild(li);
+      });
+      const cur = q ? 0 : shown.indexOf(selected);
+      setActive(shown.length ? Math.max(cur, 0) : -1);
+    }
+
+    function open(filter) {
+      render(filter || '');
+      list.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      root.classList.add('open');
+    }
+
+    function close() {
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      root.classList.remove('open');
+    }
+
+    function pick(it, silent) {
+      selected = it || null;
+      hidden.value = it ? it.value : '';
+      input.value = textOf(selected);
+      close();
+      if (silent) return;
+      input.removeAttribute('aria-invalid');
+      hidden.dispatchEvent(new Event('change', { bubbles: true }));
+      if (opts.onPick) opts.onPick(selected);
+    }
+
+    list.addEventListener('mousedown', ev => ev.preventDefault()); // التمرير في القائمة لا يقفلها
+    input.addEventListener('focus', () => input.select());
+    input.addEventListener('click', () => { if (list.hidden) open(''); });
+    input.addEventListener('input', () => open(input.value));
+    input.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (list.hidden) { open(''); return; }
+        if (!shown.length) return;
+        const d = ev.key === 'ArrowDown' ? 1 : -1;
+        setActive((active + d + shown.length) % shown.length);
+      } else if (ev.key === 'Enter') {
+        if (!list.hidden) {
+          ev.preventDefault();
+          if (active >= 0 && shown[active]) pick(shown[active]);
+        }
+      } else if (ev.key === 'Escape') {
+        if (!list.hidden) {
+          ev.preventDefault();
+          close();
+          input.value = textOf(selected);
+        }
+      } else if (ev.key === 'Tab') {
+        if (!list.hidden && input.value !== textOf(selected) && normSearch(input.value) && shown[active]) pick(shown[active]);
+      }
+    });
+    // عند الخروج: نقبل فقط اختياراً من القائمة
+    input.addEventListener('blur', () => {
+      if (!list.hidden) close();
+      const typed = normSearch(input.value);
+      if (!typed) { if (selected) pick(null); return; }
+      if (selected && typed === normSearch(textOf(selected))) { input.value = textOf(selected); return; }
+      const exact = items.find(it => normSearch(it.label) === typed || normSearch(it.display) === typed);
+      if (exact) pick(exact); else input.value = textOf(selected);
+    });
+
+    return {
+      set(value) { pick(items.find(it => it.value === value) || null, true); },
+      input,
+    };
+  }
+
+  /* ---------- التقويم المنبثق ---------- */
+
+  const DAY_NAMES = [['ح', 'الأحد'], ['ن', 'الإثنين'], ['ث', 'الثلاثاء'], ['ر', 'الأربعاء'], ['خ', 'الخميس'], ['ج', 'الجمعة'], ['س', 'السبت']];
+  const datePop = $('#datePop');
+  const dateGrid = $('#dateGrid');
+  const dateMonth = $('#dateMonth');
+  const dateYear = $('#dateYear');
+  let dp = null; // الخانة المفتوحة حالياً
+  dateMonth.innerHTML = MONTHS.map((m, i) => '<option value="' + i + '">' + m + '</option>').join('');
+
+  const parseIso = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? { y: +m[1], m: +m[2] - 1, d: +m[3] } : null; };
+  const isoOf = (y, m, d) => y + '-' + pad(m + 1) + '-' + pad(d);
+  const monthKey = (y, m) => y * 12 + m;
+
+  function makeDateField(name, getRange, defaultView) {
+    const root = $('[data-date="' + name + '"]');
+    const ctl = {
+      btn: $('.date-btn', root),
+      text: $('.date-text', root),
+      hidden: $('input[type="hidden"]', root),
+      getRange,
+      defaultView,
+    };
+    ctl.set = iso => {
+      ctl.hidden.value = iso || '';
+      ctl.text.textContent = iso ? fmtDate(iso) : 'اختر التاريخ';
+      ctl.btn.classList.toggle('empty', !iso);
+    };
+    ctl.btn.addEventListener('click', () => (dp === ctl ? closeDate(true) : openDate(ctl)));
+    ctl.set('');
+    return ctl;
+  }
+
+  function positionDate() {
+    if (!dp) return;
+    const sheet = window.matchMedia('(max-width: 559px)').matches;
+    datePop.classList.toggle('sheet', sheet);
+    $('#dateBackdrop').hidden = !sheet;
+    if (sheet) { datePop.style.top = datePop.style.left = ''; return; }
+    const r = dp.btn.getBoundingClientRect();
+    const w = datePop.offsetWidth;
+    let left = r.right - w; // محاذاة يمين الخانة (RTL)
+    left = Math.max(8, Math.min(left, document.documentElement.clientWidth - w - 8));
+    datePop.style.left = (left + window.scrollX) + 'px';
+    datePop.style.top = (r.bottom + window.scrollY + 6) + 'px';
+  }
+
+  function focusDay() {
+    const b = $('.date-day[tabindex="0"]', dateGrid);
+    (b || dateMonth).focus();
+  }
+
+  function renderDate() {
+    const { y, m } = dp.view;
+    const { min, max } = dp.getRange();
+    const sel = dp.hidden.value;
+    dateMonth.value = String(m);
+    dateYear.value = String(y);
+    const first = new Date(y, m, 1).getDay();
+    const days = new Date(y, m + 1, 0).getDate();
+    let html = '<div role="row" class="date-row">' + DAY_NAMES.map(d =>
+      '<div role="columnheader" class="date-dow"><abbr title="' + d[1] + '">' + d[0] + '</abbr></div>').join('') + '</div>';
+    const cells = [];
+    for (let i = 0; i < first; i++) cells.push('<div role="gridcell"></div>');
+    for (let d = 1; d <= days; d++) {
+      const iso = isoOf(y, m, d);
+      const off = iso < min || iso > max;
+      const cls = 'date-day' + (iso === sel ? ' sel' : '') + (iso === TODAY ? ' today' : '');
+      cells.push('<div role="gridcell"' + (iso === sel ? ' aria-selected="true"' : '') + '>' +
+        '<button type="button" class="' + cls + '" data-iso="' + iso + '" tabindex="-1" aria-label="' + fmtDate(iso) + '"' +
+        (iso === TODAY ? ' aria-current="date"' : '') + (off ? ' disabled' : '') + '>' + d + '</button></div>');
+    }
+    while (cells.length % 7) cells.push('<div role="gridcell"></div>');
+    for (let r = 0; r < cells.length; r += 7) html += '<div role="row" class="date-row">' + cells.slice(r, r + 7).join('') + '</div>';
+    dateGrid.innerHTML = html;
+
+    const lo = parseIso(min), hi = parseIso(max);
+    $('#datePrev').disabled = monthKey(y, m) <= monthKey(lo.y, lo.m);
+    $('#dateNext').disabled = monthKey(y, m) >= monthKey(hi.y, hi.m);
+
+    // يوم واحد فقط قابل للتركيز (roving tabindex)
+    const want = $('.date-day[data-iso="' + isoOf(y, m, Math.min(dp.focusDay || 1, days)) + '"]', dateGrid);
+    const target = want && !want.disabled ? want : $('.date-day:not(:disabled)', dateGrid);
+    if (target) target.tabIndex = 0;
+  }
+
+  function openDate(ctl) {
+    if (dp && dp !== ctl) closeDate(false);
+    dp = ctl;
+    const { min, max } = ctl.getRange();
+    let years = '';
+    for (let y = +max.slice(0, 4); y >= +min.slice(0, 4); y--) years += '<option>' + y + '</option>';
+    dateYear.innerHTML = years;
+    const cur = parseIso(ctl.hidden.value) || ctl.defaultView();
+    dp.view = { y: cur.y, m: cur.m };
+    dp.focusDay = cur.d;
+    renderDate();
+    datePop.hidden = false;
+    ctl.btn.setAttribute('aria-expanded', 'true');
+    positionDate();
+    focusDay();
+    if (!datePop.classList.contains('sheet')) datePop.scrollIntoView({ block: 'nearest', behavior: SMOOTH });
+  }
+
+  function closeDate(returnFocus) {
+    if (!dp) return;
+    const ctl = dp;
+    dp = null;
+    datePop.hidden = true;
+    $('#dateBackdrop').hidden = true;
+    ctl.btn.setAttribute('aria-expanded', 'false');
+    if (returnFocus) ctl.btn.focus();
+  }
+
+  function chooseDate(iso) {
+    const ctl = dp;
+    ctl.set(iso);
+    ctl.btn.removeAttribute('aria-invalid');
+    ctl.hidden.dispatchEvent(new Event('change', { bubbles: true }));
+    closeDate(true);
+  }
+
+  function moveView(months) {
+    const d = new Date(dp.view.y, dp.view.m + months, 1);
+    dp.view = { y: d.getFullYear(), m: d.getMonth() };
+    renderDate();
+  }
+
+  dateGrid.addEventListener('click', ev => {
+    const b = ev.target.closest('.date-day');
+    if (b && !b.disabled) chooseDate(b.dataset.iso);
+  });
+  dateGrid.addEventListener('keydown', ev => {
+    const b = ev.target.closest('.date-day');
+    if (!b) return;
+    const step = { ArrowRight: -1, ArrowLeft: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key]; // الاتجاه من اليمين لليسار
+    const cur = parseIso(b.dataset.iso);
+    const date = new Date(cur.y, cur.m, cur.d);
+    if (step !== undefined) date.setDate(date.getDate() + step);
+    else if (ev.key === 'PageUp') date.setMonth(date.getMonth() - 1);
+    else if (ev.key === 'PageDown') date.setMonth(date.getMonth() + 1);
+    else if (ev.key === 'Home') date.setDate(date.getDate() - date.getDay());
+    else if (ev.key === 'End') date.setDate(date.getDate() + 6 - date.getDay());
+    else return;
+    ev.preventDefault();
+    const iso = isoDate(date);
+    const { min, max } = dp.getRange();
+    if (iso < min || iso > max) return;
+    dp.view = { y: date.getFullYear(), m: date.getMonth() };
+    dp.focusDay = date.getDate();
+    renderDate();
+    focusDay();
+  });
+  dateMonth.addEventListener('change', () => { dp.view.m = +dateMonth.value; renderDate(); });
+  dateYear.addEventListener('change', () => { dp.view.y = +dateYear.value; renderDate(); });
+  $('#datePrev').addEventListener('click', () => moveView(-1));
+  $('#dateNext').addEventListener('click', () => moveView(1));
+  $('#dateClose').addEventListener('click', () => closeDate(true));
+  $('#dateBackdrop').addEventListener('click', () => closeDate(true));
+  datePop.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); closeDate(true); } });
+  datePop.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (dp && !datePop.contains(document.activeElement) && document.activeElement !== dp.btn) closeDate(false);
+    }, 0);
+  });
+  document.addEventListener('mousedown', ev => {
+    if (dp && !datePop.contains(ev.target) && !dp.btn.contains(ev.target)) closeDate(false);
+  });
+  window.addEventListener('resize', positionDate);
 
   async function loadRemoteConfig() {
     if (DEMO) return;
@@ -173,10 +491,7 @@
         state.dirty = false;
         return;
       }
-      fillLists(
-        c.positions && c.positions.length ? c.positions : CFG.DEFAULT_POSITIONS || [],
-        c.cities && c.cities.length ? c.cities : CFG.DEFAULT_CITIES || []
-      );
+      fillPositions(c.positions && c.positions.length ? c.positions : CFG.DEFAULT_POSITIONS || []);
     } catch (e) {
       // نكمل بالقوائم الافتراضية
     } finally {
@@ -251,32 +566,40 @@
       const name = val('fullName').replace(/\s+/g, ' ');
       if (!name) add('fullName', 'اكتب اسمك الكامل.');
       else if (name.split(' ').length < 3) add('fullName', 'اكتب الاسم الثلاثي على الأقل، مثل: محمد عبدالله سالم.');
-      const id = toLatin(val('nationalId'));
-      if (!id) add('nationalId', 'اكتب رقم الهوية أو الإقامة.');
-      else if (!/^[12]\d{9}$/.test(id)) add('nationalId', 'الرقم يتكون من ١٠ أرقام ويبدأ بـ ١ (هوية) أو ٢ (إقامة).');
-      if (!val('nationality')) add('nationality', 'اختر الجنسية.');
+      const id = cleanId(val('nationalId'));
+      if (!id) add('nationalId', 'اكتب رقم الهوية أو الإقامة أو الجواز.');
+      else if (id.length < 6) add('nationalId', 'الرقم قصير، تأكد منه.');
+      if (!val('nationality')) add('nationality', 'اختر الجنسية من القائمة.');
       if (!gender) add('gender', 'اختر الجنس.');
       if (gender === 'ذكر' && !state.photo) add('photo', 'الصورة الشخصية مطلوبة للمتقدمين الذكور.');
       const bd = val('birthDate');
       if (!bd) add('birthDate', 'أدخل تاريخ الميلاد.');
       else if (bd > yearsAgo(15)) add('birthDate', 'يجب ألا يقل عمرك عن ١٥ سنة.');
       else if (bd < yearsAgo(80)) add('birthDate', 'تأكد من سنة الميلاد.');
-      if (!val('city')) add('city', 'اختر مدينة السكن.');
+      if (!val('city')) add('city', 'اختر مدينة السكن من القائمة.');
+      else if (val('city') === CITY_OTHER && !val('cityOther')) add('cityOther', 'اكتب اسم مدينتك.');
     }
 
     if (i === 1) {
-      const phone = normPhone(val('phone'));
-      if (!phone) add('phone', 'اكتب رقم الجوال.');
-      else if (!/^05\d{8}$/.test(phone)) add('phone', 'اكتب رقم جوال سعودي من ١٠ أرقام يبدأ بـ 05.');
+      const p = phoneParts();
+      if (!p.number) add('phone', 'اكتب رقم الجوال.');
+      else if (!p.code) add('phone', 'اختر مفتاح الدولة.');
+      else if (p.code === '966' && !/^5\d{8}$/.test(p.number)) add('phone', 'اكتب رقم جوال سعودي صحيح، مثال: 0501234567');
+      else if (p.number.length < 6) add('phone', 'اكتب رقم الجوال كاملاً.');
       const email = val('email');
-      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) add('email', 'صيغة البريد غير صحيحة، مثال: name@example.com');
+      if (!email) add('email', 'اكتب بريدك الإلكتروني.');
+      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) add('email', 'صيغة البريد غير صحيحة، مثال: name@example.com');
     }
 
     if (i === 2) {
       if (!val('educationLevel')) add('educationLevel', 'اختر أعلى مؤهل حصلت عليه.');
+      if (!val('major')) add('major', 'اكتب التخصص.');
+      if (!val('institution')) add('institution', 'اكتب اسم الجامعة أو المدرسة.');
       const y = toLatin(val('gradYear'));
       const now = new Date().getFullYear();
-      if (y && (!/^\d{4}$/.test(y) || +y < 1960 || +y > now + 6)) add('gradYear', 'اكتب السنة بأربعة أرقام، مثال: 2024');
+      if (!y) add('gradYear', 'اكتب سنة التخرج.');
+      else if (!/^\d{4}$/.test(y) || +y < 1960 || +y > now + 6) add('gradYear', 'اكتب السنة بأربعة أرقام، مثال: 2024');
+      if (!val('gpa')) add('gpa', 'اكتب المعدل.');
     }
 
     if (i === 3 && !$('#noExperience').checked) {
@@ -314,6 +637,7 @@
     }
 
     if (i === 5) {
+      if (!state.cv) add('cv', 'ارفع سيرتك الذاتية (CV).');
       const bad = $$('[data-k="url"]', linkList).filter(input => input.value.trim() && !normalizeUrl(input.value));
       if (bad.length) {
         bad.forEach(el => e.push({ field: null, el }));
@@ -321,7 +645,7 @@
       }
     }
 
-    if (i === 6 && !$('#consent').checked) add('consent', 'يلزم الموافقة لإرسال الطلب.');
+    if (i === 6 && !$('#consent').checked) add('consent', 'يلزم الإقرار بصحة البيانات لإرسال الطلب.');
 
     return e;
   }
@@ -330,9 +654,11 @@
     $$('.error-msg', scope).forEach(m => { if (m.id !== 'uploadWarning') m.textContent = ''; });
     $$('[aria-invalid]', scope).forEach(x => x.removeAttribute('aria-invalid'));
     $('#photoField').classList.remove('invalid');
+    $('#cvDrop').classList.remove('invalid');
   }
 
   function controlFor(field) {
+    if (PROXY[field]) return $(PROXY[field]);
     if (field === 'photo') return $('#photoChoose');
     if (field === 'experiences') return $('#addExperience');
     if (field === 'attachments') return $('#fileInput');
@@ -349,6 +675,7 @@
       const box = $('[data-error-for="' + field + '"]');
       if (box) box.textContent = msg;
       if (field === 'photo') { $('#photoField').classList.add('invalid'); return; }
+      if (field === 'cv') $('#cvDrop').classList.add('invalid');
       const ctrl = controlFor(field);
       if (!ctrl) return;
       const group = ctrl.closest('.choices');
@@ -381,7 +708,7 @@
     const group = t.closest('.choices');
     if (group) group.removeAttribute('aria-invalid');
     if (t.name) {
-      const box = $('[data-error-for="' + t.name + '"]');
+      const box = $('[data-error-for="' + (ERROR_ALIAS[t.name] || t.name) + '"]');
       if (box) box.textContent = '';
     }
     const item = t.closest('.repeat-item');
@@ -391,27 +718,70 @@
 
   /* ---------- حقول رقمية ---------- */
 
+  let natCombo, cityCombo, codeCombo; // تُنشأ في البداية
+
   const idInput = form.elements.nationalId;
   idInput.addEventListener('input', () => {
-    const clean = toLatin(idInput.value).replace(/\D/g, '').slice(0, 10);
+    const clean = cleanId(idInput.value);
     if (clean !== idInput.value) idInput.value = clean;
     $('#nationalIdWarn').textContent = '';
   });
   idInput.addEventListener('blur', () => {
     const id = idInput.value;
+    // رقم التحقق ينطبق على الهوية والإقامة السعودية فقط، مو على الجواز
     $('#nationalIdWarn').textContent = /^[12]\d{9}$/.test(id) && !idChecksumOk(id)
       ? 'تأكد من الرقم، يبدو أن فيه خطأ في أحد الأرقام.' : '';
-    if (id[0] === '1' && !val('nationality')) form.elements.nationality.value = 'سعودي';
+    if (/^1\d{9}$/.test(id) && !val('nationality')) natCombo.set('سعودي');
   });
 
-  const phoneInput = form.elements.phone;
-  phoneInput.addEventListener('input', () => {
-    const clean = toLatin(phoneInput.value).replace(/[^\d+ ]/g, '');
-    if (clean !== phoneInput.value) phoneInput.value = clean;
+  /* ---------- الجوال: مفتاح الدولة + الرقم ---------- */
+
+  const phoneNumber = $('#phoneNumber');
+  const MAX_PHONE_DIGITS = 20;
+  const DIAL_CODES = LISTS.COUNTRIES.map(c => c[1]).filter((c, i, a) => a.indexOf(c) === i).sort((a, b) => b.length - a.length);
+
+  function phoneParts() {
+    const code = val('phoneCode');
+    let number = toLatin(phoneNumber.value).replace(/\D/g, '').slice(0, MAX_PHONE_DIGITS).replace(/^0+/, '');
+    if (code === '966' && /^9665\d{8}$/.test(number)) number = number.slice(3); // كتب 966 مرة ثانية
+    return { code, number, e164: code && number ? '+' + code + number : '' };
+  }
+
+  function syncPhonePlaceholder() {
+    phoneNumber.placeholder = val('phoneCode') === '966' ? '05xxxxxxxx' : 'رقم الجوال';
+  }
+
+  // لصق رقم دولي كامل (+20… أو 0020…): نختار الدولة تلقائياً ونترك الباقي في خانة الرقم
+  function splitInternational() {
+    const raw = toLatin(phoneNumber.value).trim();
+    if (!/^(\+|00)/.test(raw)) return;
+    let d = raw.replace(/\D/g, '');
+    if (raw.startsWith('00')) d = d.slice(2);
+    const code = d.startsWith('966') ? '966' : DIAL_CODES.find(c => d.startsWith(c));
+    if (!code) return;
+    codeCombo.set(code);
+    syncPhonePlaceholder();
+    phoneNumber.value = d.slice(code.length).slice(0, MAX_PHONE_DIGITS);
+  }
+
+  phoneNumber.addEventListener('input', () => {
+    const raw = toLatin(phoneNumber.value);
+    const plus = /^\s*\+/.test(raw) ? '+' : '';
+    const clean = plus + raw.replace(/\D/g, '').slice(0, MAX_PHONE_DIGITS + 4);
+    if (clean !== phoneNumber.value) phoneNumber.value = clean;
+    if (!/^(\+|00)/.test(clean) && clean.length > MAX_PHONE_DIGITS) phoneNumber.value = clean.slice(0, MAX_PHONE_DIGITS);
   });
-  const tidyPhone = () => { const n = normPhone(phoneInput.value); if (n) phoneInput.value = n; };
-  phoneInput.addEventListener('blur', tidyPhone);
-  phoneInput.addEventListener('paste', () => setTimeout(tidyPhone, 0));
+  phoneNumber.addEventListener('paste', () => setTimeout(splitInternational, 0));
+  phoneNumber.addEventListener('blur', splitInternational);
+
+  function syncCityOther() {
+    const other = val('city') === CITY_OTHER;
+    $('#cityOtherField').hidden = !other;
+    if (!other) {
+      form.elements.cityOther.value = '';
+      $('#cityOtherErr').textContent = '';
+    }
+  }
 
   const yearInput = form.elements.gradYear;
   yearInput.addEventListener('input', () => {
@@ -615,26 +985,52 @@
 
   /* ---------- المرفقات ---------- */
 
+  function fileItem(f, onRemove, focusAfter) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="file-badge">' + fileBadge(f) + '</span>' +
+      '<span class="file-name">' + esc(f.name) + '</span>' +
+      '<span class="file-size">' + fmtSize(f.size) + '</span>' +
+      '<button type="button" class="link-btn danger">حذف</button>';
+    const btn = $('button', li);
+    btn.setAttribute('aria-label', 'حذف ' + f.name);
+    btn.addEventListener('click', () => { onRemove(); focusAfter.focus(); });
+    return li;
+  }
+
+  function fileProblem(f) {
+    if (!fileType(f)) return '"' + f.name + '": الصيغة غير مدعومة. المسموح PDF أو Word أو JPG أو PNG.';
+    if (f.size > MAX_FILE_BYTES) return '"' + f.name + '": الحجم ' + fmtSize(f.size) + '، والحد الأقصى ٢ م.ب.';
+    return '';
+  }
+
+  function renderCv() {
+    const ul = $('#cvList');
+    ul.innerHTML = '';
+    if (state.cv) ul.appendChild(fileItem(state.cv, () => { state.cv = null; renderCv(); }, $('#cvInput')));
+    $('#cvInput').disabled = !!state.cv;
+    $('#cvDrop').classList.toggle('full', !!state.cv);
+  }
+
+  function setCv(list) {
+    const f = list && list[0];
+    if (!f) return;
+    const problem = fileProblem(f);
+    $('#cvErr').textContent = problem;
+    if (problem) return;
+    state.cv = f;
+    state.dirty = true;
+    $('#cvInput').removeAttribute('aria-invalid');
+    $('#cvDrop').classList.remove('invalid');
+    renderCv();
+  }
+
   function renderFiles() {
     const ul = $('#fileList');
     ul.innerHTML = '';
     state.files.forEach((f, n) => {
-      const li = document.createElement('li');
-      const type = fileType(f);
-      li.innerHTML = '<span class="file-badge">' + (type === 'application/pdf' ? 'PDF' : 'IMG') + '</span>' +
-        '<span class="file-name">' + esc(f.name) + '</span>' +
-        '<span class="file-size">' + fmtSize(f.size) + '</span>' +
-        '<button type="button" class="link-btn danger">حذف</button>';
-      const btn = $('button', li);
-      btn.setAttribute('aria-label', 'حذف ' + f.name);
-      btn.addEventListener('click', () => {
-        state.files.splice(n, 1);
-        renderFiles();
-        $('#fileInput').focus();
-      });
-      ul.appendChild(li);
+      ul.appendChild(fileItem(f, () => { state.files.splice(n, 1); renderFiles(); }, $('#fileInput')));
     });
-    const full = state.files.length >= MAX_FILES;
+    const full = state.files.length >= MAX_OTHER_FILES;
     $('#fileInput').disabled = full;
     $('#dropzone').classList.toggle('full', full);
   }
@@ -642,9 +1038,9 @@
   function addFiles(list) {
     const problems = [];
     Array.from(list).forEach(f => {
-      if (state.files.length >= MAX_FILES) { problems.push('لم يُضف "' + f.name + '": الحد الأقصى ' + arNum(MAX_FILES) + ' ملفات.'); return; }
-      if (!fileType(f)) { problems.push('"' + f.name + '": الصيغة غير مدعومة. المسموح PDF أو JPG أو PNG.'); return; }
-      if (f.size > MAX_FILE_BYTES) { problems.push('"' + f.name + '": الحجم ' + fmtSize(f.size) + '، والحد الأقصى ٢ م.ب.'); return; }
+      if (state.files.length >= MAX_OTHER_FILES) { problems.push('لم يُضف "' + f.name + '": الحد الأقصى ' + arNum(MAX_OTHER_FILES) + ' ملفات.'); return; }
+      const problem = fileProblem(f);
+      if (problem) { problems.push(problem); return; }
       if (state.files.some(x => x.name === f.name && x.size === f.size)) return;
       state.files.push(f);
       state.dirty = true;
@@ -653,11 +1049,17 @@
     renderFiles();
   }
 
-  $('#fileInput').addEventListener('change', ev => { addFiles(ev.target.files); ev.target.value = ''; });
-  const dz = $('#dropzone');
-  ['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, ev => { ev.preventDefault(); dz.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, () => dz.classList.remove('over')));
-  dz.addEventListener('drop', ev => { ev.preventDefault(); if (ev.dataTransfer) addFiles(ev.dataTransfer.files); });
+  function wireDrop(zone, input, onFiles) {
+    input.addEventListener('change', ev => { onFiles(ev.target.files); ev.target.value = ''; });
+    ['dragenter', 'dragover'].forEach(t => zone.addEventListener(t, ev => { ev.preventDefault(); zone.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach(t => zone.addEventListener(t, () => zone.classList.remove('over')));
+    zone.addEventListener('drop', ev => { ev.preventDefault(); if (ev.dataTransfer && !input.disabled) onFiles(ev.dataTransfer.files); });
+  }
+  wireDrop($('#cvDrop'), $('#cvInput'), setCv);
+  wireDrop($('#dropzone'), $('#fileInput'), addFiles);
+
+  // السيرة الذاتية أولاً، ثم باقي المرفقات
+  const uploadItems = () => (state.cv ? [{ f: state.cv, kind: 'cv' }] : []).concat(state.files.map(f => ({ f, kind: '' })));
 
   /* ---------- جمع البيانات ---------- */
 
@@ -665,12 +1067,12 @@
     const noExp = $('#noExperience').checked;
     return {
       fullName: val('fullName').replace(/\s+/g, ' '),
-      nationalId: toLatin(val('nationalId')),
+      nationalId: cleanId(val('nationalId')),
       nationality: val('nationality'),
       gender: val('gender'),
       birthDate: val('birthDate'),
-      city: val('city'),
-      phone: normPhone(val('phone')),
+      city: val('city') === CITY_OTHER ? val('cityOther').replace(/\s+/g, ' ') : val('city'),
+      phone: phoneParts().e164,
       email: val('email'),
       educationLevel: val('educationLevel'),
       major: val('major'),
@@ -716,8 +1118,9 @@
           '<small>' + [fmtMonth(x.from), x.current ? 'حتى الآن' : fmtMonth(x.to)].filter(Boolean).join(' إلى ') + '</small>' +
           (x.tasks ? '<br>' + esc(x.tasks) : '') + '</p>').join('')
       : '<p class="empty">لا توجد خبرة سابقة</p>';
-    const files = state.files.length
-      ? '<dl>' + state.files.map((f, n) => row('ملف ' + arNum(n + 1), f.name, true)).join('') + '</dl>'
+    const files = state.cv || state.files.length
+      ? '<dl>' + (state.cv ? row('السيرة الذاتية', state.cv.name, true) : '') +
+        state.files.map((f, n) => row('مرفق ' + arNum(n + 1), f.name, true)).join('') + '</dl>'
       : '<p class="empty">بدون مرفقات</p>';
     const links = d.links.length
       ? '<ul class="links">' + d.links.map(u => '<li><a href="' + esc(u) + '" target="_blank" rel="noopener" dir="ltr">' + esc(u) + '</a></li>').join('') + '</ul>'
@@ -728,7 +1131,7 @@
         (state.photo ? '<img src="' + state.photo.dataUrl + '" alt="صورتك الشخصية">' : '') +
         '<div><h3>' + esc(d.fullName) + '</h3><p>' + esc(d.position) + (d.city ? '، ' + esc(d.city) : '') + '</p></div>' +
       '</div>' +
-      sec('البيانات الشخصية', 0, '<dl>' + row('رقم الهوية', d.nationalId, true) + row('الجنسية', d.nationality) + row('الجنس', d.gender) + row('تاريخ الميلاد', fmtDate(d.birthDate)) + row('المدينة', d.city) + '</dl>') +
+      sec('البيانات الشخصية', 0, '<dl>' + row('الهوية / الجواز', d.nationalId, true) + row('الجنسية', d.nationality) + row('الجنس', d.gender) + row('تاريخ الميلاد', fmtDate(d.birthDate)) + row('المدينة', d.city) + '</dl>') +
       sec('التواصل', 1, '<dl>' + row('الجوال', d.phone, true) + row('البريد', d.email, true) + '</dl>') +
       sec('التعليم', 2, '<dl>' + row('المؤهل', d.educationLevel) + row('التخصص', d.major) + row('الجهة', d.institution) + row('سنة التخرج', d.gradYear, true) + row('المعدل', d.gpa, true) + '</dl>') +
       sec('الخبرات', 3, exps) +
@@ -788,12 +1191,13 @@
     $('#uploadProgress').setAttribute('aria-valuenow', String(pct));
   }
 
-  // رفع المرفقات: ملفين في نفس الوقت. يرجع الملفات التي لم تُرفع
-  async function uploadFiles(files, id, token, onProgress) {
+  // رفع المرفقات: السيرة الذاتية أولاً، ثم الباقي ملفين في نفس الوقت. يرجع العناصر التي لم تُرفع
+  async function uploadFiles(items, id, token, onProgress) {
     const failed = [];
-    const total = files.length;
+    const total = items.length;
     let done = 0;
-    const uploadOne = async f => {
+    const uploadOne = async item => {
+      const f = item.f;
       let ok = false;
       for (let attempt = 0; attempt < 3 && !ok; attempt++) {
         try {
@@ -801,6 +1205,7 @@
             action: 'upload',
             id,
             token,
+            kind: item.kind || '',
             file: { name: f.name, mimeType: fileType(f), data: await readBase64(f) },
           });
           ok = !!r.ok;
@@ -808,11 +1213,12 @@
         } catch (e) { /* نعيد المحاولة */ }
         if (!ok) await sleep(1200 * (attempt + 1));
       }
-      if (!ok) failed.push(f);
+      if (!ok) failed.push(item);
       done++;
       if (onProgress) onProgress(done, total);
     };
-    const queue = files.slice();
+    const queue = items.filter(x => x.kind !== 'cv');
+    for (const cv of items.filter(x => x.kind === 'cv')) await uploadOne(cv);
     const worker = async () => { while (queue.length) await uploadOne(queue.shift()); };
     await Promise.all([worker(), worker()]);
     return failed;
@@ -825,7 +1231,7 @@
 
   function uploadWarningText(failed) {
     return failed.length
-      ? 'تم حفظ طلبك، لكن تعذّر رفع: ' + failed.map(f => f.name).join('، ') + '. اضغط "إعادة رفع الملفات"، أو أحضرها معك عند المقابلة.'
+      ? 'تم حفظ طلبك، لكن تعذّر رفع: ' + failed.map(x => x.f.name).join('، ') + '. اضغط "إعادة رفع الملفات"، أو أحضرها معك عند المقابلة.'
       : '';
   }
 
@@ -842,7 +1248,8 @@
     data.consentVersion = CFG.CONSENT_VERSION || '';
     data.hp_note = form.elements.hp_note.value;
     data.submissionKey = state.submissionKey;
-    data.attachmentsCount = state.files.length;
+    const uploads = uploadItems();
+    data.attachmentsCount = uploads.length;
     if (state.photo) data.photo = { mimeType: 'image/jpeg', data: state.photo.dataUrl.split(',')[1] };
 
     showOnly('sendingState');
@@ -878,13 +1285,13 @@
     state.result = { id: res.id, token: res.token };
 
     let failed = [];
-    if (state.files.length && res.token) {
+    if (uploads.length && res.token) {
       $('#sendingTitle').textContent = 'جارٍ رفع المرفقات';
       $('#uploadProgress').hidden = false;
-      setProgress(0, state.files.length);
-      failed = await uploadFiles(state.files.slice(), res.id, res.token, setProgress);
-    } else if (state.files.length) {
-      failed = state.files.slice();
+      setProgress(0, uploads.length);
+      failed = await uploadFiles(uploads, res.id, res.token, setProgress);
+    } else if (uploads.length) {
+      failed = uploads.slice();
     }
     state.failedFiles = failed;
     state.sending = false;
@@ -963,13 +1370,26 @@
   }
   $('#demoBanner').hidden = !DEMO;
 
-  const bd = form.elements.birthDate;
-  bd.max = yearsAgo(15);
-  bd.min = yearsAgo(80);
-  form.elements.availableFrom.min = TODAY;
+  natCombo = makeCombo($('[data-combo="nationality"]'), LISTS.NATIONALITIES.map(n => ({ label: n, value: n })));
+  cityCombo = makeCombo($('[data-combo="city"]'), LISTS.CITIES.map(c => ({ label: c, value: c })), { onPick: syncCityOther });
+  codeCombo = makeCombo($('[data-combo="phoneCode"]'),
+    LISTS.COUNTRIES.map(([name, code]) => ({ label: name, value: code, display: '+' + code, keys: code + ' +' + code + ' 00' + code })),
+    {
+      renderItem: it => '<span>' + esc(it.label) + '</span><span class="combo-code" dir="ltr">+' + esc(it.value) + '</span>',
+      onPick: syncPhonePlaceholder,
+    });
+  codeCombo.set('966');
+  syncPhonePlaceholder();
 
-  fillSelect($('#nationality'), CFG.NATIONALITIES || [], 'اختر الجنسية');
-  fillLists(CFG.DEFAULT_POSITIONS || [], CFG.DEFAULT_CITIES || []);
+  const yearOf = iso => +iso.slice(0, 4);
+  makeDateField('birthDate',
+    () => ({ min: yearsAgo(80), max: yearsAgo(15) }),
+    () => ({ y: Math.min(Math.max(2000, yearOf(yearsAgo(80))), yearOf(yearsAgo(15))), m: 0, d: 1 }));
+  makeDateField('availableFrom',
+    () => ({ min: TODAY, max: (new Date().getFullYear() + 2) + '-12-31' }),
+    () => parseIso(TODAY));
+
+  fillPositions(CFG.DEFAULT_POSITIONS || []);
   addExperience();
   addLanguage({ name: 'العربية', level: 'اللغة الأم' });
   addLink();
