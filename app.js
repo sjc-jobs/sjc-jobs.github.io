@@ -11,6 +11,7 @@
   const MAX_EXPERIENCES = 8;
   const MAX_LANGUAGES = 6;
   const MAX_LINKS = 5;
+  const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
   // الحقل ← رقم الخطوة (لعرض أخطاء الخادم في مكانها)
   const FIELD_STEP = {
@@ -32,13 +33,25 @@
   const expList = $('#experienceList');
   const langList = $('#languageList');
   const linkList = $('#linkList');
+  let BASE_TITLE = document.title;
 
   const state = {
     step: 0,
     maxStep: 0,
-    photo: null, // { dataUrl }
-    files: [],   // File[]
+    reviewed: false,
+    photo: null,        // { dataUrl }
+    files: [],          // File[]
+    dirty: false,
+    sending: false,
+    submitted: false,
+    formToken: '',
+    result: null,       // { id, token }
+    failedFiles: [],
+    submissionKey: (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : String(Date.now()) + Math.random().toString(16).slice(2),
   };
+
+  const SMOOTH = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
   /* ---------- أدوات ---------- */
 
@@ -50,6 +63,18 @@
   const fmtSize = b => b < 1024 * 1024 ? arNum(Math.max(1, Math.round(b / 1024))) + ' ك.ب' : arNum((b / 1048576).toFixed(1)) + ' م.ب';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const val = name => String((form.elements[name] && form.elements[name].value) || '').trim();
+  const pad = n => String(n).padStart(2, '0');
+  const isoDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const yearsAgo = y => { const d = new Date(); d.setFullYear(d.getFullYear() - y); return isoDate(d); };
+  const TODAY = isoDate(new Date());
+  const fmtDate = iso => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    return m ? (+m[3]) + ' ' + MONTHS[+m[2] - 1] + ' ' + m[1] : iso;
+  };
+  const fmtMonth = ym => {
+    const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+    return m ? MONTHS[+m[2] - 1] + ' ' + m[1] : esc(ym || '');
+  };
 
   // يكمل الرابط بـ https:// إذا كُتب بدونها، ويرجع '' إذا لم يكن رابطاً صالحاً
   const normalizeUrl = raw => {
@@ -62,6 +87,27 @@
     } catch (e) {
       return '';
     }
+  };
+
+  // يقبل 05xxxxxxxx و +966 5xxxxxxxx و 00966 و 5xxxxxxxx، ويرجع الصيغة المحلية
+  const normPhone = raw => {
+    let d = toLatin(raw).replace(/\D/g, '');
+    if (d.startsWith('00966')) d = d.slice(5);
+    else if (d.startsWith('966')) d = d.slice(3);
+    if (d.length === 9 && d[0] === '5') d = '0' + d;
+    return d;
+  };
+
+  // الرقم الأخير في الهوية/الإقامة رقم تحقق (خوارزمية لون). نستخدمه للتنبيه فقط
+  const idChecksumOk = id => {
+    if (!/^[12]\d{9}$/.test(id)) return false;
+    let sum = 0;
+    for (let i = 0; i < 10; i++) {
+      let d = +id[i];
+      if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; }
+      sum += d;
+    }
+    return sum % 10 === 0;
   };
 
   function fileType(file) {
@@ -79,8 +125,15 @@
     });
   }
 
+  function announce(text) {
+    const a = $('#announcer');
+    a.textContent = '';
+    setTimeout(() => { a.textContent = text; }, 50);
+  }
+
   /* ---------- القوائم ---------- */
 
+  // يملأ القائمة ويرجع true إذا كانت القيمة المختارة سابقاً لم تعد موجودة
   function fillSelect(el, items, placeholder) {
     const current = el.value;
     el.innerHTML = '';
@@ -93,26 +146,31 @@
       o.textContent = item;
       el.appendChild(o);
     });
-    if (current && items.includes(current)) el.value = current;
+    if (current && items.includes(current)) { el.value = current; return false; }
+    return !!current;
   }
 
   function fillLists(positions, cities) {
-    fillSelect($('#position'), positions, 'اختر الوظيفة');
-    fillSelect($('#city'), cities, 'اختر المدينة');
+    const lostPosition = fillSelect($('#position'), positions, 'اختر الوظيفة');
+    const lostCity = fillSelect($('#city'), cities, 'اختر المدينة');
+    if (lostPosition) $('#positionErr').textContent = 'الوظيفة التي اخترتها لم تعد متاحة، اختر وظيفة أخرى.';
+    if (lostCity) $('#cityErr').textContent = 'المدينة التي اخترتها لم تعد في القائمة، اختر من جديد.';
   }
 
   async function loadRemoteConfig() {
     if (DEMO) return;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000);
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
       const res = await fetch(API, { signal: ctrl.signal });
       const c = await res.json();
       if (!c || !c.ok) return;
-      if (c.open === false) {
+      if (c.formToken) state.formToken = c.formToken;
+      if (c.open === false && !state.submitted) {
         showOnly('closedState');
         $('#closedText').textContent = c.closedMessage || 'تابعنا لمعرفة موعد التقديم القادم.';
         $('.rail').hidden = true;
+        state.dirty = false;
         return;
       }
       fillLists(
@@ -128,29 +186,41 @@
 
   /* ---------- التنقل بين الخطوات ---------- */
 
-  function show(i) {
+  function show(i, opts = {}) {
+    const push = opts.push !== false;
+    const focus = opts.focus !== false;
+    if (push && i !== state.step) history.pushState({ step: i }, '', '#step-' + (i + 1));
     state.step = i;
     state.maxStep = Math.max(state.maxStep, i);
+    if (i === LAST) state.reviewed = true;
     steps.forEach((s, n) => { s.hidden = n !== i; });
     $('#prevBtn').hidden = i === 0;
     $('#nextBtn').hidden = i === LAST;
     $('#submitBtn').hidden = i !== LAST;
+    $('#backToReview').hidden = !(state.reviewed && i < LAST);
 
     const title = steps[i].dataset.title;
-    $('#railCount').textContent = `الخطوة ${arNum(i + 1)} من ${arNum(steps.length)}`;
+    const label = 'الخطوة ' + arNum(i + 1) + ' من ' + arNum(steps.length);
+    $('#railCount').textContent = label;
     $('#railTitle').textContent = title;
-    $('#railFill').style.width = `${((i + 1) / steps.length) * 100}%`;
+    $('#railFill').style.width = ((i + 1) / steps.length) * 100 + '%';
     $$('#railList li').forEach((li, n) => {
+      const btn = $('button', li);
       li.classList.toggle('current', n === i);
-      li.classList.toggle('done', n < i || (n <= state.maxStep && n !== i && n < state.maxStep));
-      li.classList.toggle('clickable', n <= state.maxStep && n !== i);
-      if (n === i) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+      li.classList.toggle('done', n !== i && n < state.maxStep);
+      btn.disabled = n > state.maxStep;
+      if (n === i) btn.setAttribute('aria-current', 'step'); else btn.removeAttribute('aria-current');
     });
+    document.title = title + ' | ' + BASE_TITLE;
 
     if (i === LAST) renderReview();
 
-    const sheet = $('#sheet');
-    if (sheet.getBoundingClientRect().top < 0) sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (focus) {
+      announce(label + ': ' + title);
+      $('.step-title', steps[i]).focus({ preventScroll: true });
+      const sheet = $('#sheet');
+      if (sheet.getBoundingClientRect().top < 0) sheet.scrollIntoView({ behavior: SMOOTH, block: 'start' });
+    }
   }
 
   function next() {
@@ -158,7 +228,19 @@
     if (state.step < LAST) show(state.step + 1);
   }
 
+  function prev() {
+    if (state.step === 0) return;
+    if (history.state && history.state.step === state.step) history.back();
+    else show(state.step - 1);
+  }
+
   /* ---------- التحقق ---------- */
+
+  function expValue(item, side) {
+    const m = $('[data-k="' + side + 'Month"]', item).value;
+    const y = $('[data-k="' + side + 'Year"]', item).value;
+    return { m, y, ym: m && y ? y + '-' + m : '' };
+  }
 
   function errorsFor(i) {
     const e = [];
@@ -166,28 +248,26 @@
 
     if (i === 0) {
       const gender = val('gender');
-      if (gender === 'ذكر' && !state.photo) add('photo', 'الصورة الشخصية مطلوبة للمتقدمين الذكور.');
       const name = val('fullName').replace(/\s+/g, ' ');
       if (!name) add('fullName', 'اكتب اسمك الكامل.');
-      else if (name.split(' ').length < 3) add('fullName', 'اكتب الاسم الثلاثي على الأقل.');
+      else if (name.split(' ').length < 3) add('fullName', 'اكتب الاسم الثلاثي على الأقل، مثل: محمد عبدالله سالم.');
       const id = toLatin(val('nationalId'));
       if (!id) add('nationalId', 'اكتب رقم الهوية أو الإقامة.');
-      else if (!/^[12]\d{9}$/.test(id)) add('nationalId', 'الرقم يتكون من ١٠ أرقام ويبدأ بـ ١ أو ٢.');
+      else if (!/^[12]\d{9}$/.test(id)) add('nationalId', 'الرقم يتكون من ١٠ أرقام ويبدأ بـ ١ (هوية) أو ٢ (إقامة).');
       if (!val('nationality')) add('nationality', 'اختر الجنسية.');
       if (!gender) add('gender', 'اختر الجنس.');
+      if (gender === 'ذكر' && !state.photo) add('photo', 'الصورة الشخصية مطلوبة للمتقدمين الذكور.');
       const bd = val('birthDate');
       if (!bd) add('birthDate', 'أدخل تاريخ الميلاد.');
-      else {
-        const age = (Date.now() - new Date(bd).getTime()) / (365.25 * 864e5);
-        if (!(age >= 15 && age <= 80)) add('birthDate', 'تأكد من سنة الميلاد.');
-      }
+      else if (bd > yearsAgo(15)) add('birthDate', 'يجب ألا يقل عمرك عن ١٥ سنة.');
+      else if (bd < yearsAgo(80)) add('birthDate', 'تأكد من سنة الميلاد.');
       if (!val('city')) add('city', 'اختر مدينة السكن.');
     }
 
     if (i === 1) {
-      const phone = toLatin(val('phone'));
+      const phone = normPhone(val('phone'));
       if (!phone) add('phone', 'اكتب رقم الجوال.');
-      else if (!/^05\d{8}$/.test(phone)) add('phone', 'الرقم يتكون من ١٠ أرقام ويبدأ بـ 05.');
+      else if (!/^05\d{8}$/.test(phone)) add('phone', 'اكتب رقم جوال سعودي من ١٠ أرقام يبدأ بـ 05.');
       const email = val('email');
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) add('email', 'صيغة البريد غير صحيحة، مثال: name@example.com');
     }
@@ -200,36 +280,45 @@
     }
 
     if (i === 3 && !$('#noExperience').checked) {
-      const items = $$('.repeat-item', expList);
       let any = false;
-      items.forEach(item => {
-        const company = $('[data-k="company"]', item).value.trim();
-        const title = $('[data-k="title"]', item).value.trim();
-        const touched = $$('input[type="text"], input[type="month"], textarea', item).some(x => x.value.trim());
+      $$('.repeat-item', expList).forEach(item => {
+        const company = $('[data-k="company"]', item);
+        const title = $('[data-k="title"]', item);
+        const from = expValue(item, 'from');
+        const to = expValue(item, 'to');
+        const current = $('[data-k="current"]', item).checked;
         const msgEl = $('[data-item-error]', item);
         msgEl.textContent = '';
-        if (touched && (!company || !title)) {
-          msgEl.textContent = 'اكتب جهة العمل والمسمى الوظيفي، أو احذف هذه الخبرة.';
-          e.push({ field: null, el: !company ? $('[data-k="company"]', item) : $('[data-k="title"]', item) });
-        }
-        if (company && title) any = true;
+        const touched = [company.value, title.value, $('[data-k="tasks"]', item).value, from.m, from.y, to.m, to.y]
+          .some(v => String(v).trim());
+        if (!touched) return;
+        let msg = '', el = null;
+        if (!company.value.trim()) { msg = 'اكتب جهة العمل، أو احذف هذه الخبرة.'; el = company; }
+        else if (!title.value.trim()) { msg = 'اكتب المسمى الوظيفي.'; el = title; }
+        else if ((from.m && !from.y) || (!from.m && from.y)) { msg = 'اختر شهر وسنة البداية معاً.'; el = $('[data-k="' + (from.m ? 'fromYear' : 'fromMonth') + '"]', item); }
+        else if (!current && ((to.m && !to.y) || (!to.m && to.y))) { msg = 'اختر شهر وسنة النهاية معاً.'; el = $('[data-k="' + (to.m ? 'toYear' : 'toMonth') + '"]', item); }
+        else if (from.ym && to.ym && !current && from.ym > to.ym) { msg = 'تاريخ البداية يجب أن يكون قبل تاريخ النهاية.'; el = $('[data-k="fromYear"]', item); }
+        if (msg) { msgEl.textContent = msg; e.push({ field: null, el }); }
+        else any = true;
       });
       if (!any && !e.length) add('experiences', 'أضف خبرة واحدة على الأقل، أو اختر "ليس لدي خبرة عملية سابقة".');
     }
 
     if (i === 4) {
       if (!val('position')) add('position', 'اختر الوظيفة المطلوبة.');
-      if (!val('availableFrom')) add('availableFrom', 'حدد تاريخ البدء المتوقع.');
+      const av = val('availableFrom');
+      if (!av) add('availableFrom', 'حدد تاريخ البدء المتوقع.');
+      else if (av < TODAY) add('availableFrom', 'اختر تاريخاً من اليوم فصاعداً.');
       if (!val('shift')) add('shift', 'اختر الفترة المفضلة.');
       if (!val('transport')) add('transport', 'اختر نعم أو لا.');
     }
 
     if (i === 5) {
-      $$('.link-row', linkList).forEach(row => {
-        const input = $('[data-k="url"]', row);
-        if (input.value.trim() && !normalizeUrl(input.value)) e.push({ field: null, el: input });
-      });
-      if (e.length) add('links', 'تأكد من الروابط المظللة، مثال: https://www.linkedin.com/in/name');
+      const bad = $$('[data-k="url"]', linkList).filter(input => input.value.trim() && !normalizeUrl(input.value));
+      if (bad.length) {
+        bad.forEach(el => e.push({ field: null, el }));
+        add('links', 'تأكد من الروابط المظللة، مثال: https://www.linkedin.com/in/name');
+      }
     }
 
     if (i === 6 && !$('#consent').checked) add('consent', 'يلزم الموافقة لإرسال الطلب.');
@@ -244,9 +333,10 @@
   }
 
   function controlFor(field) {
-    if (field === 'photo') return $('#photoButton');
+    if (field === 'photo') return $('#photoChoose');
     if (field === 'experiences') return $('#addExperience');
     if (field === 'attachments') return $('#fileInput');
+    if (field === 'links') return $('[data-k="url"]', linkList) || $('#addLink');
     const el = form.elements[field];
     if (!el) return null;
     if (el instanceof RadioNodeList) return el[0];
@@ -256,7 +346,7 @@
   function showErrors(list) {
     list.forEach(({ field, msg, el }) => {
       if (el) { el.setAttribute('aria-invalid', 'true'); return; }
-      const box = $(`[data-error-for="${field}"]`);
+      const box = $('[data-error-for="' + field + '"]');
       if (box) box.textContent = msg;
       if (field === 'photo') { $('#photoField').classList.add('invalid'); return; }
       const ctrl = controlFor(field);
@@ -268,7 +358,7 @@
     const target = first.el || controlFor(first.field);
     if (target) {
       target.focus({ preventScroll: true });
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.scrollIntoView({ behavior: SMOOTH, block: 'center' });
     }
   }
 
@@ -280,30 +370,53 @@
   }
 
   // إزالة رسالة الخطأ أثناء التصحيح
-  form.addEventListener('input', clearFieldError);
-  form.addEventListener('change', clearFieldError);
-  function clearFieldError(ev) {
+  form.addEventListener('input', onEdit);
+  form.addEventListener('change', onEdit);
+  function onEdit(ev) {
     const t = ev.target;
+    if (t.name === 'hp_note') return;
+    state.dirty = true;
     if (!t.name && !t.dataset.k) return;
     t.removeAttribute('aria-invalid');
     const group = t.closest('.choices');
     if (group) group.removeAttribute('aria-invalid');
     if (t.name) {
-      const box = $(`[data-error-for="${t.name}"]`);
+      const box = $('[data-error-for="' + t.name + '"]');
       if (box) box.textContent = '';
     }
     const item = t.closest('.repeat-item');
     if (item) $('[data-item-error]', item).textContent = '';
-    if (t.closest('.link-row')) $('[data-error-for="links"]').textContent = '';
+    if (t.closest('.link-row')) $('#linksErr').textContent = '';
   }
 
   /* ---------- حقول رقمية ---------- */
 
-  ['nationalId', 'phone', 'gradYear'].forEach(name => {
-    form.elements[name].addEventListener('input', ev => {
-      const clean = toLatin(ev.target.value).replace(/\D/g, '');
-      if (clean !== ev.target.value) ev.target.value = clean;
-    });
+  const idInput = form.elements.nationalId;
+  idInput.addEventListener('input', () => {
+    const clean = toLatin(idInput.value).replace(/\D/g, '').slice(0, 10);
+    if (clean !== idInput.value) idInput.value = clean;
+    $('#nationalIdWarn').textContent = '';
+  });
+  idInput.addEventListener('blur', () => {
+    const id = idInput.value;
+    $('#nationalIdWarn').textContent = /^[12]\d{9}$/.test(id) && !idChecksumOk(id)
+      ? 'تأكد من الرقم، يبدو أن فيه خطأ في أحد الأرقام.' : '';
+    if (id[0] === '1' && !val('nationality')) form.elements.nationality.value = 'سعودي';
+  });
+
+  const phoneInput = form.elements.phone;
+  phoneInput.addEventListener('input', () => {
+    const clean = toLatin(phoneInput.value).replace(/[^\d+ ]/g, '');
+    if (clean !== phoneInput.value) phoneInput.value = clean;
+  });
+  const tidyPhone = () => { const n = normPhone(phoneInput.value); if (n) phoneInput.value = n; };
+  phoneInput.addEventListener('blur', tidyPhone);
+  phoneInput.addEventListener('paste', () => setTimeout(tidyPhone, 0));
+
+  const yearInput = form.elements.gradYear;
+  yearInput.addEventListener('input', () => {
+    const clean = toLatin(yearInput.value).replace(/\D/g, '').slice(0, 4);
+    if (clean !== yearInput.value) yearInput.value = clean;
   });
 
   /* ---------- الصورة الشخصية ---------- */
@@ -319,10 +432,12 @@
     $('#photoEmpty').hidden = !!dataUrl;
     $('#photoRemove').hidden = !dataUrl;
     $('#photoChoose').textContent = dataUrl ? 'تغيير الصورة' : 'اختيار صورة';
+    $('#photoButton').setAttribute('aria-label', dataUrl ? 'تغيير الصورة الشخصية' : 'اختيار الصورة الشخصية');
     if (dataUrl) img.src = dataUrl; else img.removeAttribute('src');
   }
 
-  async function compressImage(file, maxSide = 640, quality = 0.82) {
+  // قص 4:5 (نفس إطار المعاينة والسيرة) ثم ضغط JPEG
+  async function compressImage(file, outW = 480, quality = 0.85) {
     const url = URL.createObjectURL(file);
     try {
       const img = await new Promise((resolve, reject) => {
@@ -331,16 +446,18 @@
         i.onerror = reject;
         i.src = url;
       });
-      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-      const w = Math.round(img.naturalWidth * scale);
-      const h = Math.round(img.naturalHeight * scale);
+      const W = img.naturalWidth, H = img.naturalHeight, ratio = 0.8;
+      let sx = 0, sy = 0, sw = W, sh = H;
+      if (W / H > ratio) { sw = H * ratio; sx = (W - sw) / 2; }
+      else { sh = W / ratio; sy = (H - sh) * 0.3; } // نميل للأعلى حيث الوجه عادة
+      const outH = Math.round(outW / ratio);
       const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
+      canvas.width = outW;
+      canvas.height = outH;
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
       return canvas.toDataURL('image/jpeg', quality);
     } finally {
       URL.revokeObjectURL(url);
@@ -350,50 +467,92 @@
   const openPhotoPicker = () => $('#photoInput').click();
   $('#photoButton').addEventListener('click', openPhotoPicker);
   $('#photoChoose').addEventListener('click', openPhotoPicker);
-  $('#photoRemove').addEventListener('click', () => setPhoto(null));
+  $('#photoRemove').addEventListener('click', () => { setPhoto(null); $('#photoChoose').focus(); });
   $('#photoInput').addEventListener('change', async ev => {
     const file = ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
-    const box = $('[data-error-for="photo"]');
+    const box = $('#photoErr');
+    const field = $('#photoField');
     box.textContent = '';
-    $('#photoField').classList.remove('invalid');
-    if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) {
-      box.textContent = 'اختر صورة بصيغة JPG أو PNG.';
-      return;
-    }
+    field.classList.remove('invalid');
+    if (!file.type.startsWith('image/')) { box.textContent = 'اختر صورة بصيغة JPG أو PNG.'; return; }
+    if (file.size > 20 * 1024 * 1024) { box.textContent = 'حجم الصورة كبير جداً، اختر صورة أصغر من ٢٠ ميغابايت.'; return; }
+    const hint = $('#photoHint');
+    const hintText = hint.textContent;
+    field.classList.add('busy');
+    hint.textContent = 'جارٍ تجهيز الصورة…';
     try {
       setPhoto(await compressImage(file));
+      state.dirty = true;
     } catch (e) {
       box.textContent = 'تعذّر قراءة الصورة. جرّب صورة بصيغة JPG أو PNG.';
+    } finally {
+      field.classList.remove('busy');
+      hint.textContent = hintText;
     }
   });
   $$('input[name="gender"]').forEach(r => r.addEventListener('change', updatePhotoTag));
 
   /* ---------- الخبرات ---------- */
 
+  let uid = 0;
+  const NOW_YEAR = new Date().getFullYear();
+
+  function fillYm(item) {
+    $$('select[data-k$="Month"]', item).forEach(sel => {
+      sel.innerHTML = '<option value="">الشهر</option>' + MONTHS.map((m, n) => '<option value="' + pad(n + 1) + '">' + m + '</option>').join('');
+    });
+    $$('select[data-k$="Year"]', item).forEach(sel => {
+      let html = '<option value="">السنة</option>';
+      for (let y = NOW_YEAR; y >= NOW_YEAR - 40; y--) html += '<option>' + y + '</option>';
+      sel.innerHTML = html;
+    });
+  }
+
   function renumberExperiences() {
     const items = $$('.repeat-item', expList);
-    items.forEach((item, n) => { $('.repeat-title', item).textContent = `خبرة ${arNum(n + 1)}`; });
+    items.forEach((item, n) => { $('.repeat-title', item).textContent = 'خبرة ' + arNum(n + 1); });
     $('#addExperience').disabled = items.length >= MAX_EXPERIENCES;
   }
 
   function addExperience(data = {}, focus = false) {
     if ($$('.repeat-item', expList).length >= MAX_EXPERIENCES) return;
     const node = $('#experienceTpl').content.firstElementChild.cloneNode(true);
-    $$('[data-k]', node).forEach(el => {
-      const k = el.dataset.k;
-      if (el.type === 'checkbox') el.checked = !!data[k];
-      else el.value = data[k] || '';
+    const n = ++uid;
+    fillYm(node);
+    $$('[data-k]', node).forEach(el => { el.id = 'exp' + n + '-' + el.dataset.k; });
+    $$('label[data-for]', node).forEach(l => { l.htmlFor = 'exp' + n + '-' + l.dataset.for; });
+    ['from', 'to'].forEach(side => {
+      const lbl = $('[data-label="' + side + '"]', node);
+      lbl.id = 'exp' + n + '-' + side + 'Lbl';
+      $('[data-group="' + side + '"]', node).setAttribute('aria-labelledby', lbl.id);
+    });
+    const err = $('[data-item-error]', node);
+    err.id = 'exp' + n + '-err';
+    $$('input, select, textarea', node).forEach(el => el.setAttribute('aria-describedby', err.id));
+
+    $('[data-k="company"]', node).value = data.company || '';
+    $('[data-k="title"]', node).value = data.title || '';
+    $('[data-k="tasks"]', node).value = data.tasks || '';
+    ['from', 'to'].forEach(side => {
+      const m = /^(\d{4})-(\d{2})$/.exec(data[side] || '');
+      if (m) { $('[data-k="' + side + 'Year"]', node).value = m[1]; $('[data-k="' + side + 'Month"]', node).value = m[2]; }
     });
     const current = $('[data-k="current"]', node);
-    const to = $('[data-k="to"]', node);
-    const syncCurrent = () => { to.disabled = current.checked; if (current.checked) to.value = ''; };
+    current.checked = !!data.current;
+    const syncCurrent = () => {
+      $$('[data-k="toMonth"], [data-k="toYear"]', node).forEach(s => {
+        s.disabled = current.checked;
+        if (current.checked) s.value = '';
+      });
+    };
     current.addEventListener('change', syncCurrent);
     syncCurrent();
     $('[data-remove]', node).addEventListener('click', () => {
       node.remove();
       renumberExperiences();
+      $('#addExperience').focus();
     });
     expList.appendChild(node);
     renumberExperiences();
@@ -405,7 +564,7 @@
     expList.hidden = none;
     $('#addExperience').hidden = none;
     if (!none && !$$('.repeat-item', expList).length) addExperience();
-    $('[data-error-for="experiences"]').textContent = '';
+    $('#experiencesErr').textContent = '';
   }
 
   $('#addExperience').addEventListener('click', () => addExperience({}, true));
@@ -421,6 +580,7 @@
     $('[data-remove]', node).addEventListener('click', () => {
       node.remove();
       $('#addLanguage').disabled = false;
+      $('#addLanguage').focus();
     });
     langList.appendChild(node);
     $('#addLanguage').disabled = $$('.lang-row', langList).length >= MAX_LANGUAGES;
@@ -428,7 +588,7 @@
   }
   $('#addLanguage').addEventListener('click', () => addLanguage({}, true));
 
-  $('#about').addEventListener('input', ev => { $('#aboutCount').textContent = ev.target.value.length; });
+  $('#about').addEventListener('input', ev => { $('#aboutCount').textContent = arNum(ev.target.value.length); });
 
   /* ---------- أعمالي (روابط) ---------- */
 
@@ -437,6 +597,7 @@
     const node = $('#linkTpl').content.firstElementChild.cloneNode(true);
     const input = $('[data-k="url"]', node);
     input.value = value;
+    input.setAttribute('aria-describedby', 'linksErr');
     input.addEventListener('blur', () => {
       const n = normalizeUrl(input.value);
       if (n && input.value.trim() !== n) input.value = n;
@@ -444,6 +605,7 @@
     $('[data-remove]', node).addEventListener('click', () => {
       node.remove();
       $('#addLink').disabled = false;
+      $('#addLink').focus();
     });
     linkList.appendChild(node);
     $('#addLink').disabled = $$('.link-row', linkList).length >= MAX_LINKS;
@@ -459,28 +621,35 @@
     state.files.forEach((f, n) => {
       const li = document.createElement('li');
       const type = fileType(f);
-      li.innerHTML = `<span class="file-badge">${type === 'application/pdf' ? 'PDF' : 'IMG'}</span>
-        <span class="file-name">${esc(f.name)}</span>
-        <span class="file-size">${fmtSize(f.size)}</span>
-        <button type="button" class="link-btn danger">حذف</button>`;
-      $('button', li).addEventListener('click', () => { state.files.splice(n, 1); renderFiles(); });
+      li.innerHTML = '<span class="file-badge">' + (type === 'application/pdf' ? 'PDF' : 'IMG') + '</span>' +
+        '<span class="file-name">' + esc(f.name) + '</span>' +
+        '<span class="file-size">' + fmtSize(f.size) + '</span>' +
+        '<button type="button" class="link-btn danger">حذف</button>';
+      const btn = $('button', li);
+      btn.setAttribute('aria-label', 'حذف ' + f.name);
+      btn.addEventListener('click', () => {
+        state.files.splice(n, 1);
+        renderFiles();
+        $('#fileInput').focus();
+      });
       ul.appendChild(li);
     });
     const full = state.files.length >= MAX_FILES;
     $('#fileInput').disabled = full;
-    $('#dropzone').style.opacity = full ? '.5' : '';
+    $('#dropzone').classList.toggle('full', full);
   }
 
   function addFiles(list) {
     const problems = [];
     Array.from(list).forEach(f => {
-      if (state.files.length >= MAX_FILES) { problems.push(`لم يُضف "${f.name}": الحد الأقصى ${arNum(MAX_FILES)} ملفات.`); return; }
-      if (!fileType(f)) { problems.push(`"${f.name}": الصيغة غير مدعومة. المسموح PDF أو JPG أو PNG.`); return; }
-      if (f.size > MAX_FILE_BYTES) { problems.push(`"${f.name}": الحجم ${fmtSize(f.size)}، والحد الأقصى ٢ م.ب.`); return; }
+      if (state.files.length >= MAX_FILES) { problems.push('لم يُضف "' + f.name + '": الحد الأقصى ' + arNum(MAX_FILES) + ' ملفات.'); return; }
+      if (!fileType(f)) { problems.push('"' + f.name + '": الصيغة غير مدعومة. المسموح PDF أو JPG أو PNG.'); return; }
+      if (f.size > MAX_FILE_BYTES) { problems.push('"' + f.name + '": الحجم ' + fmtSize(f.size) + '، والحد الأقصى ٢ م.ب.'); return; }
       if (state.files.some(x => x.name === f.name && x.size === f.size)) return;
       state.files.push(f);
+      state.dirty = true;
     });
-    $('[data-error-for="attachments"]').textContent = problems.join(' ');
+    $('#attachmentsErr').textContent = problems.join(' ');
     renderFiles();
   }
 
@@ -501,7 +670,7 @@
       gender: val('gender'),
       birthDate: val('birthDate'),
       city: val('city'),
-      phone: toLatin(val('phone')),
+      phone: normPhone(val('phone')),
       email: val('email'),
       educationLevel: val('educationLevel'),
       major: val('major'),
@@ -512,8 +681,8 @@
       experiences: noExp ? [] : $$('.repeat-item', expList).map(item => ({
         company: $('[data-k="company"]', item).value.trim(),
         title: $('[data-k="title"]', item).value.trim(),
-        from: $('[data-k="from"]', item).value,
-        to: $('[data-k="to"]', item).value,
+        from: expValue(item, 'from').ym,
+        to: $('[data-k="current"]', item).checked ? '' : expValue(item, 'to').ym,
         current: $('[data-k="current"]', item).checked,
         tasks: $('[data-k="tasks"]', item).value.trim(),
       })).filter(x => x.company || x.title),
@@ -535,58 +704,118 @@
 
   function renderReview() {
     const d = collect();
-    const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
-    const month = ym => {
-      const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
-      return m ? `${MONTHS[+m[2] - 1]} ${m[1]}` : esc(ym || '');
-    };
-    const row = (k, v) => v ? `<dt>${k}</dt><dd dir="auto">${esc(v)}</dd>` : '';
-    const sec = (title, step, body) => `
-      <section class="review-sec">
-        <div class="review-sec-head"><h4>${title}</h4><button type="button" class="link-btn" data-goto="${step}">تعديل</button></div>
-        ${body}
-      </section>`;
+    const row = (k, v, ltr) => v ? '<dt>' + k + '</dt><dd dir="' + (ltr ? 'ltr' : 'auto') + '">' + esc(v) + '</dd>' : '';
+    const sec = (title, step, body) =>
+      '<section class="review-sec">' +
+        '<div class="review-sec-head"><h4>' + title + '</h4>' +
+        '<button type="button" class="link-btn" data-goto="' + step + '" aria-label="تعديل ' + title + '">تعديل</button></div>' +
+        body +
+      '</section>';
     const exps = d.experiences.length
-      ? d.experiences.map(x => `<p class="exp"><strong>${esc(x.title)}</strong>، ${esc(x.company)}<br>
-          <small>${[month(x.from), x.current ? 'حتى الآن' : month(x.to)].filter(Boolean).join(' إلى ')}</small>
-          ${x.tasks ? `<br>${esc(x.tasks)}` : ''}</p>`).join('')
+      ? d.experiences.map(x => '<p class="exp"><strong>' + esc(x.title) + '</strong>' + (x.company ? '، ' + esc(x.company) : '') + '<br>' +
+          '<small>' + [fmtMonth(x.from), x.current ? 'حتى الآن' : fmtMonth(x.to)].filter(Boolean).join(' إلى ') + '</small>' +
+          (x.tasks ? '<br>' + esc(x.tasks) : '') + '</p>').join('')
       : '<p class="empty">لا توجد خبرة سابقة</p>';
     const files = state.files.length
-      ? `<dl>${state.files.map((f, n) => row(`ملف ${arNum(n + 1)}`, f.name)).join('')}</dl>`
+      ? '<dl>' + state.files.map((f, n) => row('ملف ' + arNum(n + 1), f.name, true)).join('') + '</dl>'
       : '<p class="empty">بدون مرفقات</p>';
     const links = d.links.length
-      ? '<ul class="links">' + d.links.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener" dir="ltr">${esc(u)}</a></li>`).join('') + '</ul>'
+      ? '<ul class="links">' + d.links.map(u => '<li><a href="' + esc(u) + '" target="_blank" rel="noopener" dir="ltr">' + esc(u) + '</a></li>').join('') + '</ul>'
       : '<p class="empty">بدون روابط</p>';
 
-    $('#review').innerHTML = `
-      <div class="review-head">
-        ${state.photo ? `<img src="${state.photo.dataUrl}" alt="">` : ''}
-        <div><h3>${esc(d.fullName)}</h3><p>${esc(d.position)}${d.city ? '، ' + esc(d.city) : ''}</p></div>
-      </div>
-      ${sec('البيانات الشخصية', 0, `<dl>${row('رقم الهوية', d.nationalId)}${row('الجنسية', d.nationality)}${row('الجنس', d.gender)}${row('تاريخ الميلاد', d.birthDate)}${row('المدينة', d.city)}</dl>`)}
-      ${sec('التواصل', 1, `<dl>${row('الجوال', d.phone)}${row('البريد', d.email)}</dl>`)}
-      ${sec('التعليم', 2, `<dl>${row('المؤهل', d.educationLevel)}${row('التخصص', d.major)}${row('الجهة', d.institution)}${row('سنة التخرج', d.gradYear)}${row('المعدل', d.gpa)}</dl>`)}
-      ${sec('الخبرات', 3, exps)}
-      ${sec('الوظيفة والتوفر', 4, `<dl>${row('الوظيفة', d.position)}${row('متاح من', d.availableFrom)}${row('الفترة', d.shift)}${row('مواصلات', d.transport)}${row('المهارات', d.skills)}${row('اللغات', d.languages.map(l => `${l.name} (${l.level})`).join('، '))}${row('نبذة', d.about)}</dl>`)}
-      ${sec('المرفقات', 5, files)}
-      ${sec('أعمالي', 5, links)}`;
+    $('#review').innerHTML =
+      '<div class="review-head">' +
+        (state.photo ? '<img src="' + state.photo.dataUrl + '" alt="صورتك الشخصية">' : '') +
+        '<div><h3>' + esc(d.fullName) + '</h3><p>' + esc(d.position) + (d.city ? '، ' + esc(d.city) : '') + '</p></div>' +
+      '</div>' +
+      sec('البيانات الشخصية', 0, '<dl>' + row('رقم الهوية', d.nationalId, true) + row('الجنسية', d.nationality) + row('الجنس', d.gender) + row('تاريخ الميلاد', fmtDate(d.birthDate)) + row('المدينة', d.city) + '</dl>') +
+      sec('التواصل', 1, '<dl>' + row('الجوال', d.phone, true) + row('البريد', d.email, true) + '</dl>') +
+      sec('التعليم', 2, '<dl>' + row('المؤهل', d.educationLevel) + row('التخصص', d.major) + row('الجهة', d.institution) + row('سنة التخرج', d.gradYear, true) + row('المعدل', d.gpa, true) + '</dl>') +
+      sec('الخبرات', 3, exps) +
+      sec('الوظيفة والتوفر', 4, '<dl>' + row('الوظيفة', d.position) + row('متاح من', fmtDate(d.availableFrom)) + row('الفترة', d.shift) + row('مواصلات', d.transport) + row('المهارات', d.skills) + row('اللغات', d.languages.map(l => l.name + ' (' + l.level + ')').join('، ')) + row('نبذة', d.about) + '</dl>') +
+      sec('المرفقات', 5, files) +
+      sec('أعمالي', 5, links);
     $$('[data-goto]', $('#review')).forEach(b => b.addEventListener('click', () => show(+b.dataset.goto)));
   }
 
-  /* ---------- الإرسال ---------- */
+  /* ---------- الاتصال بالخادم ---------- */
 
-  async function api(payload) {
+  async function api(payload, timeoutMs = 60000) {
     if (DEMO) {
       await sleep(800);
-      return payload.action === 'submit' ? { ok: true, id: '1001', token: 'demo' } : { ok: true };
+      if (payload.action === 'submit') return { ok: true, id: '1001', token: payload.data.attachmentsCount ? 'demo' : '' };
+      return { ok: true };
     }
-    const res = await fetch(API, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return res.json();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return { ok: false, retry: true };
+      const text = await res.text();
+      try { return JSON.parse(text); } catch (e) { return { ok: false, retry: true }; } // صفحة خطأ من قوقل وقت الضغط
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // إعادة المحاولة آمنة: الخادم يتعرّف على نفس الطلب عن طريق submissionKey
+  async function submitWithRetry(data) {
+    const delays = [1500, 3000, 6000, 10000];
+    for (let attempt = 0; ; attempt++) {
+      let res;
+      try { res = await api({ action: 'submit', data }); } catch (e) { res = { ok: false, network: true }; }
+      if (res.ok) return res;
+      if ((res.retry || res.network) && attempt < delays.length) {
+        $('#sendingText').textContent = res.network ? 'الاتصال ضعيف، نحاول مرة أخرى…' : 'الضغط عالٍ حالياً، نحاول مرة أخرى…';
+        await sleep(delays[attempt]);
+        continue;
+      }
+      if (res.network) return { ok: false, error: 'تعذّر الاتصال بالخادم. تحقق من الإنترنت ثم اضغط "إرسال الطلب" مرة أخرى.' };
+      if (res.retry) return { ok: false, error: 'الضغط عالٍ حالياً. انتظر دقيقة ثم اضغط "إرسال الطلب" مرة أخرى.' };
+      return res;
+    }
+  }
+
+  function setProgress(done, total) {
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    $('#sendingText').textContent = 'تم رفع ' + arNum(done) + ' من ' + arNum(total);
+    $('#uploadFill').style.width = pct + '%';
+    $('#uploadProgress').setAttribute('aria-valuenow', String(pct));
+  }
+
+  // رفع المرفقات: ملفين في نفس الوقت. يرجع الملفات التي لم تُرفع
+  async function uploadFiles(files, id, token, onProgress) {
+    const failed = [];
+    const total = files.length;
+    let done = 0;
+    const uploadOne = async f => {
+      let ok = false;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          const r = await api({
+            action: 'upload',
+            id,
+            token,
+            file: { name: f.name, mimeType: fileType(f), data: await readBase64(f) },
+          });
+          ok = !!r.ok;
+          if (!ok && r.error && !r.retry) break;
+        } catch (e) { /* نعيد المحاولة */ }
+        if (!ok) await sleep(1200 * (attempt + 1));
+      }
+      if (!ok) failed.push(f);
+      done++;
+      if (onProgress) onProgress(done, total);
+    };
+    const queue = files.slice();
+    const worker = async () => { while (queue.length) await uploadOne(queue.shift()); };
+    await Promise.all([worker(), worker()]);
+    return failed;
   }
 
   function showOnly(id) {
@@ -594,31 +823,45 @@
     ['sendingState', 'successState', 'closedState'].forEach(s => { $('#' + s).hidden = s !== id; });
   }
 
+  function uploadWarningText(failed) {
+    return failed.length
+      ? 'تم حفظ طلبك، لكن تعذّر رفع: ' + failed.map(f => f.name).join('، ') + '. اضغط "إعادة رفع الملفات"، أو أحضرها معك عند المقابلة.'
+      : '';
+  }
+
   async function submit() {
+    if (state.sending || state.submitted) return;
     for (let i = 0; i <= LAST; i++) {
       if (errorsFor(i).length) { show(i); validateStep(i); return; }
     }
+    state.sending = true;
     $('#formError').textContent = '';
 
     const data = collect();
     data.consent = true;
-    data.website = form.elements.website.value;
-    if (state.photo) data.photo = { mimeType: 'image/jpeg', data: state.photo.dataUrl.split(',')[1] };
+    data.consentVersion = CFG.CONSENT_VERSION || '';
+    data.hp_note = form.elements.hp_note.value;
+    data.submissionKey = state.submissionKey;
     data.attachmentsCount = state.files.length;
+    if (state.photo) data.photo = { mimeType: 'image/jpeg', data: state.photo.dataUrl.split(',')[1] };
 
     showOnly('sendingState');
     $('#sendingTitle').textContent = 'جارٍ إرسال طلبك';
     $('#sendingText').textContent = 'لا تغلق الصفحة.';
     $('#uploadProgress').hidden = true;
+    $('#sendingTitle').focus();
 
-    let res;
-    try {
-      res = await api({ action: 'submit', data });
-    } catch (e) {
-      res = { ok: false, error: 'تعذّر الاتصال بالخادم. تحقق من الإنترنت ثم اضغط "إرسال الطلب" مرة أخرى.' };
+    if (!DEMO && !state.formToken) await loadRemoteConfig();
+    data.formToken = state.formToken;
+    let res = await submitWithRetry(data);
+    if (!res.ok && res.refreshToken) {
+      await loadRemoteConfig();
+      data.formToken = state.formToken;
+      res = await submitWithRetry(data);
     }
 
     if (!res.ok) {
+      state.sending = false;
       showOnly('form');
       if (res.field && FIELD_STEP[res.field] !== undefined && FIELD_STEP[res.field] !== LAST) {
         show(FIELD_STEP[res.field]);
@@ -630,87 +873,112 @@
       return;
     }
 
-    // رفع المرفقات: ملفين في نفس الوقت
-    const failed = [];
-    if (state.files.length) {
-      const total = state.files.length;
-      let done = 0;
-      const progress = () => {
-        $('#sendingText').textContent = `تم رفع ${arNum(done)} من ${arNum(total)}`;
-        $('#uploadFill').style.width = `${(done / total) * 100}%`;
-      };
+    state.submitted = true;
+    state.dirty = false;
+    state.result = { id: res.id, token: res.token };
+
+    let failed = [];
+    if (state.files.length && res.token) {
       $('#sendingTitle').textContent = 'جارٍ رفع المرفقات';
       $('#uploadProgress').hidden = false;
-      progress();
-      const uploadOne = async f => {
-        let ok = false;
-        for (let attempt = 0; attempt < 2 && !ok; attempt++) {
-          try {
-            const r = await api({
-              action: 'upload',
-              id: res.id,
-              token: res.token,
-              file: { name: f.name, mimeType: fileType(f), data: await readBase64(f) },
-            });
-            ok = !!r.ok;
-            if (!ok && r.error) break;
-          } catch (e) {
-            await sleep(1200);
-          }
-        }
-        if (!ok) failed.push(f.name);
-        done++;
-        progress();
-      };
-      const queue = state.files.slice();
-      const worker = async () => { while (queue.length) await uploadOne(queue.shift()); };
-      await Promise.all([worker(), worker()]);
+      setProgress(0, state.files.length);
+      failed = await uploadFiles(state.files.slice(), res.id, res.token, setProgress);
+    } else if (state.files.length) {
+      failed = state.files.slice();
     }
+    state.failedFiles = failed;
+    state.sending = false;
 
+    history.replaceState({ done: true }, '', location.pathname + location.search);
     $('.rail').hidden = true;
     $('#refNumber').textContent = res.id;
-    $('#uploadWarning').textContent = failed.length
-      ? `تم حفظ طلبك، لكن تعذّر رفع: ${failed.join('، ')}. يمكنك إحضار هذه الملفات عند المقابلة.`
-      : '';
+    let warn = uploadWarningText(failed);
+    if (res.photoFailed) warn = (warn ? warn + ' ' : '') + 'تعذّر حفظ صورتك الشخصية، أحضرها معك عند المقابلة.';
+    $('#uploadWarning').textContent = warn;
+    $('#retryUploads').hidden = !(failed.length && res.token);
+    document.title = 'تم استلام طلبك | ' + BASE_TITLE;
     showOnly('successState');
-    $('#successState').focus();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: SMOOTH });
+    $('#successTitle').focus({ preventScroll: true });
   }
+
+  $('#retryUploads').addEventListener('click', async () => {
+    const btn = $('#retryUploads');
+    if (!state.result || !state.failedFiles.length) return;
+    btn.disabled = true;
+    btn.textContent = 'جارٍ الرفع…';
+    const failed = await uploadFiles(state.failedFiles, state.result.id, state.result.token);
+    state.failedFiles = failed;
+    $('#uploadWarning').textContent = failed.length ? uploadWarningText(failed) : 'تم رفع كل الملفات بنجاح.';
+    btn.disabled = false;
+    btn.textContent = 'إعادة رفع الملفات';
+    btn.hidden = !failed.length;
+  });
 
   /* ---------- الأحداث ---------- */
 
   $('#nextBtn').addEventListener('click', next);
-  $('#prevBtn').addEventListener('click', () => show(Math.max(0, state.step - 1)));
+  $('#prevBtn').addEventListener('click', prev);
+  $('#backToReview').addEventListener('click', () => { if (validateStep(state.step)) show(LAST); });
   form.addEventListener('submit', ev => {
     ev.preventDefault();
     if (state.step !== LAST) { next(); return; }
     submit();
   });
-  $$('#railList li').forEach((li, n) => li.addEventListener('click', () => {
+  $$('#railList .rail-btn').forEach(btn => btn.addEventListener('click', () => {
+    const n = +btn.dataset.step;
     if (n > state.maxStep || n === state.step) return;
     if (n > state.step && !validateStep(state.step)) return;
     show(n);
   }));
 
+  // زر الرجوع في الجوال يرجع خطوة بدل ما يطلع من الصفحة
+  window.addEventListener('popstate', ev => {
+    if (state.submitted || state.sending) return;
+    const s = ev.state && Number.isInteger(ev.state.step) ? ev.state.step : 0;
+    show(Math.min(s, state.maxStep), { push: false });
+  });
+
+  // تحذير قبل مغادرة صفحة فيها بيانات لم تُرسل (بدون حفظ أي شيء)
+  window.addEventListener('beforeunload', ev => {
+    if ((state.dirty && !state.submitted) || state.sending) {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
+  });
+
   /* ---------- البداية ---------- */
 
-  $('#companyName').textContent = CFG.COMPANY_NAME || '';
-  if (CFG.COMPANY_NAME) document.title = `التقديم على الوظائف الموسمية | ${CFG.COMPANY_NAME}`;
+  try { localStorage.removeItem(OLD_DRAFT_KEY); } catch (e) { /* تجاهل */ }
+
+  const company = String(CFG.COMPANY_NAME || '').trim();
+  if (company && company !== 'اسم الشركة') {
+    $('#companyName').textContent = company;
+    BASE_TITLE = BASE_TITLE + ' | ' + company;
+  }
+  if (CFG.CONTACT_TEXT) {
+    const line = $('#contactLine');
+    line.innerHTML = '<strong>للتواصل:</strong> <bdi>' + esc(CFG.CONTACT_TEXT) + '</bdi>';
+    line.hidden = false;
+  }
   $('#demoBanner').hidden = !DEMO;
+
+  const bd = form.elements.birthDate;
+  bd.max = yearsAgo(15);
+  bd.min = yearsAgo(80);
+  form.elements.availableFrom.min = TODAY;
+
   fillSelect($('#nationality'), CFG.NATIONALITIES || [], 'اختر الجنسية');
   fillLists(CFG.DEFAULT_POSITIONS || [], CFG.DEFAULT_CITIES || []);
-
-  try { localStorage.removeItem(OLD_DRAFT_KEY); } catch (e) { /* تجاهل */ }
-  if (!$$('.repeat-item', expList).length && !$('#noExperience').checked) addExperience();
-  if (!$$('.lang-row', langList).length) {
-    addLanguage({ name: 'العربية', level: 'اللغة الأم' });
-    addLanguage({ name: 'الإنجليزية', level: 'متوسط' });
-  }
+  addExperience();
+  addLanguage({ name: 'العربية', level: 'اللغة الأم' });
   addLink();
   syncNoExperience();
   updatePhotoTag();
-  $('#aboutCount').textContent = val('about').length;
-  show(state.step);
+
+  history.replaceState({ step: 0 }, '', location.pathname + location.search);
+  show(0, { push: false, focus: false });
+  state.dirty = false;
 
   loadRemoteConfig();
 })();
