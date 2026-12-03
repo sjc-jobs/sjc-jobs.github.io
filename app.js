@@ -4,7 +4,7 @@
   const CFG = window.APP_CONFIG || {};
   const API = String(CFG.API_URL || '').trim();
   const DEMO = !API;
-  const DRAFT_KEY = 'seasonal-apply-draft-v1';
+  const OLD_DRAFT_KEY = 'seasonal-apply-draft-v1'; // مسودة من نسخة سابقة، تُحذف عند فتح الصفحة
   const MAX_FILES = 5;
   const MAX_FILE_BYTES = 2 * 1024 * 1024;
   const FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
@@ -136,7 +136,6 @@
 
     const sheet = $('#sheet');
     if (sheet.getBoundingClientRect().top < 0) sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    saveDraft();
   }
 
   function next() {
@@ -327,7 +326,7 @@
   const openPhotoPicker = () => $('#photoInput').click();
   $('#photoButton').addEventListener('click', openPhotoPicker);
   $('#photoChoose').addEventListener('click', openPhotoPicker);
-  $('#photoRemove').addEventListener('click', () => { setPhoto(null); saveDraft(); });
+  $('#photoRemove').addEventListener('click', () => setPhoto(null));
   $('#photoInput').addEventListener('change', async ev => {
     const file = ev.target.files[0];
     ev.target.value = '';
@@ -341,7 +340,6 @@
     }
     try {
       setPhoto(await compressImage(file));
-      saveDraft();
     } catch (e) {
       box.textContent = 'تعذّر قراءة الصورة. جرّب صورة بصيغة JPG أو PNG.';
     }
@@ -372,7 +370,6 @@
     $('[data-remove]', node).addEventListener('click', () => {
       node.remove();
       renumberExperiences();
-      saveDraft();
     });
     expList.appendChild(node);
     renumberExperiences();
@@ -387,7 +384,7 @@
     $('[data-error-for="experiences"]').textContent = '';
   }
 
-  $('#addExperience').addEventListener('click', () => { addExperience({}, true); saveDraft(); });
+  $('#addExperience').addEventListener('click', () => addExperience({}, true));
   $('#noExperience').addEventListener('change', syncNoExperience);
 
   /* ---------- اللغات ---------- */
@@ -400,13 +397,12 @@
     $('[data-remove]', node).addEventListener('click', () => {
       node.remove();
       $('#addLanguage').disabled = false;
-      saveDraft();
     });
     langList.appendChild(node);
     $('#addLanguage').disabled = $$('.lang-row', langList).length >= MAX_LANGUAGES;
     if (focus) $('[data-k="name"]', node).focus();
   }
-  $('#addLanguage').addEventListener('click', () => { addLanguage({}, true); saveDraft(); });
+  $('#addLanguage').addEventListener('click', () => addLanguage({}, true));
 
   $('#about').addEventListener('input', ev => { $('#aboutCount').textContent = ev.target.value.length; });
 
@@ -487,58 +483,6 @@
       })).filter(l => l.name),
       about: val('about'),
     };
-  }
-
-  /* ---------- المسودة ---------- */
-
-  let draftTimer = null;
-  function saveDraft() {
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(() => {
-      try {
-        const d = collect();
-        d.rawExperiences = $$('.repeat-item', expList).map(item => ({
-          company: $('[data-k="company"]', item).value,
-          title: $('[data-k="title"]', item).value,
-          from: $('[data-k="from"]', item).value,
-          to: $('[data-k="to"]', item).value,
-          current: $('[data-k="current"]', item).checked,
-          tasks: $('[data-k="tasks"]', item).value,
-        }));
-        d.step = state.step;
-        d.maxStep = state.maxStep;
-        d.photo = state.photo ? state.photo.dataUrl : null;
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
-      } catch (e) {
-        // مساحة التخزين ممتلئة أو محجوبة: نتجاهل
-      }
-    }, 400);
-  }
-  form.addEventListener('input', saveDraft);
-  form.addEventListener('change', saveDraft);
-
-  function restoreDraft() {
-    let d = null;
-    try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (e) { d = null; }
-    if (!d) return false;
-    const simple = ['fullName', 'nationalId', 'nationality', 'birthDate', 'city', 'phone', 'email',
-      'educationLevel', 'major', 'institution', 'gradYear', 'gpa', 'position', 'availableFrom', 'skills', 'about'];
-    simple.forEach(k => { if (d[k] != null && form.elements[k]) form.elements[k].value = d[k]; });
-    ['gender', 'shift', 'transport'].forEach(k => {
-      const r = d[k] && $(`input[name="${k}"][value="${d[k]}"]`);
-      if (r) r.checked = true;
-    });
-    $('#noExperience').checked = !!d.noExperience;
-    (d.rawExperiences || d.experiences || []).forEach(x => addExperience(x));
-    if (Array.isArray(d.languages) && d.languages.length) d.languages.forEach(l => addLanguage(l));
-    if (d.photo) setPhoto(d.photo);
-    state.maxStep = Math.min(Number(d.maxStep) || 0, LAST);
-    state.step = Math.min(Number(d.step) || 0, state.maxStep);
-    return true;
-  }
-
-  function clearDraft() {
-    try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* تجاهل */ }
   }
 
   /* ---------- المراجعة ---------- */
@@ -664,7 +608,6 @@
       $('#uploadFill').style.width = '100%';
     }
 
-    clearDraft();
     $('.rail').hidden = true;
     $('#refNumber').textContent = res.id;
     $('#uploadWarning').textContent = failed.length
@@ -698,7 +641,7 @@
   fillSelect($('#nationality'), CFG.NATIONALITIES || [], 'اختر الجنسية');
   fillLists(CFG.DEFAULT_POSITIONS || [], CFG.DEFAULT_CITIES || []);
 
-  const restored = restoreDraft();
+  try { localStorage.removeItem(OLD_DRAFT_KEY); } catch (e) { /* تجاهل */ }
   if (!$$('.repeat-item', expList).length && !$('#noExperience').checked) addExperience();
   if (!$$('.lang-row', langList).length) {
     addLanguage({ name: 'العربية', level: 'اللغة الأم' });
@@ -707,7 +650,6 @@
   syncNoExperience();
   updatePhotoTag();
   $('#aboutCount').textContent = val('about').length;
-  if (restored) $('#draftNote').textContent = 'أكملنا من حيث توقفت. بياناتك محفوظة على جهازك حتى ترسل الطلب.';
   show(state.step);
 
   loadRemoteConfig();
