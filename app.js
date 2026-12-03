@@ -604,6 +604,7 @@
     data.consent = true;
     data.website = form.elements.website.value;
     if (state.photo) data.photo = { mimeType: 'image/jpeg', data: state.photo.dataUrl.split(',')[1] };
+    data.attachmentsCount = state.files.length;
 
     showOnly('sendingState');
     $('#sendingTitle').textContent = 'جارٍ إرسال طلبك';
@@ -629,15 +630,19 @@
       return;
     }
 
-    // رفع المرفقات واحداً واحداً
+    // رفع المرفقات: ملفين في نفس الوقت
     const failed = [];
     if (state.files.length) {
+      const total = state.files.length;
+      let done = 0;
+      const progress = () => {
+        $('#sendingText').textContent = `تم رفع ${arNum(done)} من ${arNum(total)}`;
+        $('#uploadFill').style.width = `${(done / total) * 100}%`;
+      };
       $('#sendingTitle').textContent = 'جارٍ رفع المرفقات';
       $('#uploadProgress').hidden = false;
-      for (let n = 0; n < state.files.length; n++) {
-        const f = state.files[n];
-        $('#sendingText').textContent = `الملف ${arNum(n + 1)} من ${arNum(state.files.length)}`;
-        $('#uploadFill').style.width = `${(n / state.files.length) * 100}%`;
+      progress();
+      const uploadOne = async f => {
         let ok = false;
         for (let attempt = 0; attempt < 2 && !ok; attempt++) {
           try {
@@ -648,14 +653,18 @@
               file: { name: f.name, mimeType: fileType(f), data: await readBase64(f) },
             });
             ok = !!r.ok;
-            if (!ok && r.error) { f._error = r.error; break; }
+            if (!ok && r.error) break;
           } catch (e) {
             await sleep(1200);
           }
         }
         if (!ok) failed.push(f.name);
-      }
-      $('#uploadFill').style.width = '100%';
+        done++;
+        progress();
+      };
+      const queue = state.files.slice();
+      const worker = async () => { while (queue.length) await uploadOne(queue.shift()); };
+      await Promise.all([worker(), worker()]);
     }
 
     $('.rail').hidden = true;
