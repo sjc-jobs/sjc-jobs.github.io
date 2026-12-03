@@ -8,8 +8,8 @@ window.APP_CONFIG = {
   // اتركه فارغاً لتجربة الصفحة محلياً بدون إرسال حقيقي.
   API_URL: 'https://script.google.com/macros/s/AKfycbw0hIzNr2tV9FY6l1vU8ikAkd7SKQczbZGKn8cS5MOV7gcB-JmSgqVCptDqRQ4FvjG8Vw/exec',
 
-  // اسم الجهة كما يظهر أعلى الصفحة. اتركه فارغاً لإخفائه.
-  COMPANY_NAME: '',
+  // اسم الجهة في عنوان الصفحة (الاسم الكامل موجود داخل الشعار)
+  COMPANY_NAME: 'SJC',
 
   // وسيلة تواصل تظهر بعد الإرسال، مثال: 'jobs@company.com أو 0500000000'
   CONTACT_TEXT: '',

@@ -3,36 +3,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0F5E57">
+  <meta name="theme-color" content="#3C3C90">
   <meta name="color-scheme" content="light">
   <title>التقديم على الوظائف الموسمية</title>
-  <meta name="description" content="قدّم على الوظائف الموسمية خلال ٥ دقائق من جوالك. املأ بياناتك مرة واحدة وتصلنا سيرتك مرتبة.">
+  <meta name="description" content="التقديم على الوظائف الموسمية لدى تحالف شركة سمير أبو غلية وشركة جمال حريري للاستشارات الهندسية (SJC).">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ar_SA">
-  <meta property="og:title" content="التقديم على الوظائف الموسمية">
-  <meta property="og:description" content="قدّم خلال ٥ دقائق من جوالك. املأ بياناتك مرة واحدة وتصلنا سيرتك مرتبة.">
+  <meta property="og:title" content="التقديم على الوظائف الموسمية | SJC">
+  <meta property="og:description" content="تحالف شركة سمير أبو غلية وشركة جمال حريري للاستشارات الهندسية. قدّم من جوالك خلال دقائق.">
   <meta property="og:url" content="https://salem-bamaqaa.github.io/jobs/">
   <meta property="og:image" content="https://salem-bamaqaa.github.io/jobs/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="favicon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://script.google.com">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <div class="demo-banner" id="demoBanner" hidden>وضع التجربة: البيانات لا تُرسل لأي مكان. أضف رابط الـ API في config.js لتفعيل الإرسال.</div>
   <p class="sr-only" id="announcer" aria-live="polite"></p>
 
-  <header class="masthead">
-    <div class="masthead-inner">
-      <p class="company" id="companyName"></p>
-      <h1>قدّم على وظائف الموسم</h1>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <picture>
+        <source media="(max-width: 559px)" srcset="logo-mark.png">
+        <img class="brand-logo" src="logo.png" width="700" height="182"
+             alt="SJC: تحالف شركة سمير أبو غلية وشركة جمال حريري للاستشارات الهندسية">
+      </picture>
     </div>
   </header>
+  <section class="hero" aria-labelledby="pageTitle">
+    <div class="hero-inner">
+      <p class="company" id="companyName" hidden></p>
+      <h1 id="pageTitle">قدّم على وظائف الموسم</h1>
+      <span class="brand-rule" aria-hidden="true"></span>
+    </div>
+  </section>
 
   <main class="layout" id="app">
     <nav class="rail" aria-label="خطوات التقديم">
@@ -455,7 +466,7 @@
     </div>
   </template>
 
-  <script src="config.js?v=6"></script>
+  <script src="config.js?v=7"></script>
   <script src="lists.js?v=6"></script>
   <script src="app.js?v=6"></script>
 </body>
