@@ -1166,9 +1166,12 @@
     }
   }
 
+  // فرق عشوائي بسيط بين المحاولات، عشان وقت الضغط ما يرجع كل المتقدمين في نفس اللحظة
+  const jitter = ms => ms + Math.floor(Math.random() * 2000);
+
   // إعادة المحاولة آمنة: الخادم يتعرّف على نفس الطلب عن طريق submissionKey
   async function submitWithRetry(data) {
-    const delays = [1500, 3000, 6000, 10000];
+    const delays = [2000, 4000, 7000, 10000, 15000].map(jitter);
     for (let attempt = 0; ; attempt++) {
       let res;
       try { res = await api({ action: 'submit', data }); } catch (e) { res = { ok: false, network: true }; }
@@ -1199,7 +1202,7 @@
     const uploadOne = async item => {
       const f = item.f;
       let ok = false;
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+      for (let attempt = 0; attempt < 5 && !ok; attempt++) {
         try {
           const r = await api({
             action: 'upload',
@@ -1211,7 +1214,7 @@
           ok = !!r.ok;
           if (!ok && r.error && !r.retry) break;
         } catch (e) { /* نعيد المحاولة */ }
-        if (!ok) await sleep(1200 * (attempt + 1));
+        if (!ok) await sleep(jitter(1500 * (attempt + 1)));
       }
       if (!ok) failed.push(item);
       done++;
